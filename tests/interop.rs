@@ -148,7 +148,9 @@ fn libzstd_decodes_frames_with_trained_dictionary() {
 #[test]
 fn zstd_rs_decodes_libzstd_frames_with_trained_dictionary() {
     // libzstd が整形済み辞書で圧縮したフレームを、zstd-rs が復号できること。
-    // 復号器が辞書の Huffman 表・FSE 表・リピートオフセットを使う経路を確認する。
+    // 復号器が辞書の Huffman 表・FSE 表を使う経路を確認する。
+    // この辞書のリピートオフセットは既定値と同じため、リピートオフセットの
+    // 差し替え経路はここでは検証しない。
     let samples = dictionary_samples();
     let dictionary = trained_dictionary(&samples);
 

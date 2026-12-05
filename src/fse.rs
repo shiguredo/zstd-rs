@@ -9,6 +9,7 @@ use alloc::{vec, vec::Vec};
 
 use crate::bit_reader::{BackwardBitReader, ForwardBitReader};
 use crate::error::Error;
+use crate::spec::MAX_FSE_SYMBOLS;
 
 /// accuracy log の下限 (テーブル記述は 5 を下回らない)。
 /// RFC 8878 Section 4.1.1 (Accuracy_Log = 下位 4 ビット + 5)
@@ -109,7 +110,7 @@ pub fn build_decode_table(probabilities: &[i16], accuracy_log: u8) -> Result<Fse
     // FSE のシンボルは u8 で表すため、256 種類を超える分布は扱えない。
     // ここで拒否しないと、後段の `symbol as u8` でシンボル番号が
     // 切り詰められ、重複したシンボルを持つ表が無言で作られる。
-    if probabilities.len() > 256 {
+    if probabilities.len() > MAX_FSE_SYMBOLS {
         return Err(Error::BadFseTable);
     }
     let table_size = 1usize << accuracy_log;
@@ -212,6 +213,8 @@ pub struct NormalizedCounts {
 ///
 /// 合計がちょうど `1 << accuracy_log` になるよう、大きい頻度のシンボルから
 /// 加減算で調整する。
+///
+/// `max_symbol` は 255 以下でなければならない。
 pub fn normalize_counts(
     counts: &[u32],
     max_symbol: usize,
@@ -225,7 +228,10 @@ pub fn normalize_counts(
     if total == 0 {
         return Err(Error::BadFseTable);
     }
-    let symbol_count = max_symbol.checked_add(1).ok_or(Error::BadFseTable)?;
+    if max_symbol >= MAX_FSE_SYMBOLS {
+        return Err(Error::BadFseTable);
+    }
+    let symbol_count = max_symbol + 1;
 
     let mut normalized: Vec<i16> = vec![0; symbol_count];
     let mut present: Vec<usize> = Vec::new();
@@ -301,8 +307,13 @@ pub fn normalize_counts(
 ///
 /// [`parse_normalized_counts`] の逆操作で、分布と accuracy log から
 /// 自己完結する記述を生成する (RFC 8878 Section 4.1.1)。
+///
+/// `probabilities.len()` は 256 以下でなければならない。
 pub fn write_normalized_counts(probabilities: &[i16], accuracy_log: u8) -> Result<Vec<u8>, Error> {
     if !(MIN_ACCURACY_LOG..=MAX_ACCURACY_LOG).contains(&accuracy_log) {
+        return Err(Error::BadFseTable);
+    }
+    if probabilities.len() > MAX_FSE_SYMBOLS {
         return Err(Error::BadFseTable);
     }
     let mut total: i32 = 0;
@@ -446,10 +457,10 @@ pub fn encode_two_state_symbols(
     let last = symbols.len() - 1;
     states[last] = encode_table
         .first_state(symbols[last])
-        .expect("symbol must have at least one state");
+        .ok_or(Error::BadFseTable)?;
     states[last - 1] = encode_table
         .first_state(symbols[last - 1])
-        .expect("symbol must have at least one state");
+        .ok_or(Error::BadFseTable)?;
     // 遷移ビットの逆算: シンボル k の後に読まれる更新は
     // シンボル k+2 を復号する state を作る
     let mut transitions: Vec<(u32, u8)> = vec![(0, 0); symbols.len()];
@@ -461,7 +472,7 @@ pub fn encode_two_state_symbols(
     {
         let (bits, nb, previous) = encode_table
             .encode_transition(symbols[k], states[k + 2])
-            .expect("failed to invert the state transition");
+            .ok_or(Error::BadFseTable)?;
         states[k] = previous;
         *transition = (bits, nb);
     }
@@ -508,7 +519,8 @@ pub fn encode_two_state_symbols(
 ///
 /// `data` はテーブル記述全体 (先頭バイトの低 4 ビットに accuracy log を含む)。
 /// `max_symbol` は文脈ごとの最大シンボル番号 (LL: 35, ML: 52, OF: 31,
-/// Huffman 重み: 11) で、記述がこれを超えるシンボルを含む場合はエラーにする。
+/// Huffman 重みの FSE 記述: 12) で、記述がこれを超えるシンボルを含む場合は
+/// エラーにする。255 以下でなければならない。
 /// `max_accuracy_log` は文脈ごとの上限 (LL/ML: 9, OF: 8, Huffman 重み: 6)。
 ///
 /// 戻り値は分布と、消費したバイト数 (次のフィールドの開始位置を得るため)。
@@ -519,26 +531,15 @@ pub fn parse_normalized_counts(
     max_symbol: usize,
     max_accuracy_log: u8,
 ) -> Result<(NormalizedCounts, usize), Error> {
-    if max_symbol < 256 {
-        let mut buf = [0i16; 256];
-        let (len, accuracy_log, consumed) =
-            parse_normalized_counts_into(data, max_symbol, max_accuracy_log, &mut buf)?;
-        return Ok((
-            NormalizedCounts {
-                probabilities: buf[..len].to_vec(),
-                accuracy_log,
-            },
-            consumed,
-        ));
+    if max_symbol >= MAX_FSE_SYMBOLS {
+        return Err(Error::BadFseTable);
     }
-    let cap = max_symbol.saturating_add(1).min(4096);
-    let mut buf = alloc::vec![0i16; cap];
+    let mut buf = [0i16; MAX_FSE_SYMBOLS];
     let (len, accuracy_log, consumed) =
         parse_normalized_counts_into(data, max_symbol, max_accuracy_log, &mut buf)?;
-    buf.truncate(len);
     Ok((
         NormalizedCounts {
-            probabilities: buf,
+            probabilities: buf[..len].to_vec(),
             accuracy_log,
         },
         consumed,
@@ -747,11 +748,11 @@ pub struct FseEncodeTable {
 impl FseEncodeTable {
     /// 復号テーブルからエンコードテーブルを組み立てる。
     ///
-    /// FSE のシンボルは `u8` なので、`max_symbol` が 255 を超える場合は
+    /// FSE のシンボルは `u8` なので、`max_symbol` が 255 以上の場合は
     /// 256 シンボル分の表にする。巨大な `max_symbol` を渡されても、
     /// 過大な `Vec` を確保しない。
     pub fn from_decode_table(table: &FseTable, max_symbol: usize) -> Self {
-        let symbol_count = max_symbol.saturating_add(1).min(256);
+        let symbol_count = max_symbol.saturating_add(1).min(MAX_FSE_SYMBOLS);
         let mut transitions: Vec<Vec<(usize, u8, u32)>> = vec![Vec::new(); symbol_count];
         for (state, entry) in table.entries.iter().enumerate() {
             let symbol = usize::from(entry.symbol);
@@ -769,7 +770,8 @@ impl FseEncodeTable {
     /// シンボルを担当しうる state のうち最小のものを返す
     /// (最終シーケンスの初期 state 選択用)。
     ///
-    /// `symbol` が `max_symbol` を超える場合は `None` を返す。
+    /// 構築時に指定した範囲外のシンボル、または表に含まれないシンボルは
+    /// `None` を返す。
     pub fn first_state(&self, symbol: u8) -> Option<usize> {
         self.transitions
             .get(usize::from(symbol))?
@@ -811,15 +813,16 @@ impl FseEncodeTable {
     /// 遷移先 `next_state` を作るために書くべきビット列を逆算する。
     ///
     /// 戻り値は (書くビット値, ビット数, 遷移元 state)。
-    /// `symbol` が `max_symbol` を超える場合、または `next_state` を含む
-    /// 範囲のエントリが存在しない場合は `None`
+    /// 構築時に指定した範囲外のシンボル、または `next_state` を含む範囲の
+    /// エントリが存在しない場合は `None`
     /// (シンボルと next_state の組み合わせが矛盾している = 呼び出しバグ)。
     pub fn encode_transition(&self, symbol: u8, next_state: usize) -> Option<(u32, u8, usize)> {
         let entries = self.transitions.get(usize::from(symbol))?;
+        let next_state = u32::try_from(next_state).ok()?;
         for &(state, nb_bits, baseline) in entries {
             let range = 1u32 << nb_bits;
-            if (next_state as u32) >= baseline && (next_state as u32) < baseline + range {
-                return Some((next_state as u32 - baseline, nb_bits, state));
+            if next_state >= baseline && next_state < baseline + range {
+                return Some((next_state - baseline, nb_bits, state));
             }
         }
         None

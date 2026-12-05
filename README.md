@@ -63,13 +63,15 @@ assert_eq!(decoded, input);
 `Content_Checksum` を選べます。
 
 ```rust
-use shiguredo_zstd::encoder;
+use shiguredo_zstd::{decoder, encoder};
 
 let options = encoder::EncoderOptions {
     write_content_size: false,
     write_checksum: false,
 };
 let compressed = encoder::encode_with_options(b"hello", options).expect("圧縮できる");
+let decoded = decoder::decode(&compressed).expect("復号できる");
+assert_eq!(decoded, b"hello");
 ```
 
 ### 辞書を使う

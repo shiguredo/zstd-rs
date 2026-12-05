@@ -130,3 +130,45 @@ fn rejects_output_length_overflow() {
     assert_eq!(result, Err(shiguredo_zstd::error::Error::OutputTooLarge));
     assert_eq!(out, vec![0u8; 1], "エラー時に出力が書き換わらない");
 }
+
+#[test]
+fn rejects_empty_output_with_huge_count_without_panic() {
+    // out が空でも、Vec の最大長を超える count は確保に進まずエラーにする。
+    let weights = [4u8, 3, 2, 0, 1];
+    let table = huffman::build_table_from_weights(&weights).expect("テーブルを構築できるはず");
+    let stream = [0x10u8, 0x0D];
+    let mut reader = BackwardBitReader::new(&stream).expect("リーダを作れるはず");
+    let mut out = Vec::new();
+    let result = table.decode_stream(&mut reader, usize::MAX, &mut out);
+    assert_eq!(result, Err(shiguredo_zstd::error::Error::OutputTooLarge));
+    assert!(out.is_empty(), "エラー時に出力が追加されない");
+}
+
+#[test]
+fn rejects_empty_output_with_isize_max_count_without_abort() {
+    // isize::MAX は Vec の型上の最大長だが、確保できない場合はエラーにする。
+    let weights = [4u8, 3, 2, 0, 1];
+    let table = huffman::build_table_from_weights(&weights).expect("テーブルを構築できるはず");
+    let stream = [0x10u8, 0x0D];
+    let mut reader = BackwardBitReader::new(&stream).expect("リーダを作れるはず");
+    let mut out = Vec::new();
+    let result = table.decode_stream(&mut reader, isize::MAX as usize, &mut out);
+    assert_eq!(result, Err(shiguredo_zstd::error::Error::OutputTooLarge));
+    assert!(out.is_empty(), "エラー時に出力が追加されない");
+}
+
+#[test]
+fn restores_output_on_decode_error() {
+    // 復号途中でエラーになっても、呼び出し前の出力は保たれる。
+    let weights = [4u8, 3, 2, 0, 1];
+    let table = huffman::build_table_from_weights(&weights).expect("テーブルを構築できるはず");
+    let stream = [0x0Du8];
+    let mut reader = BackwardBitReader::new(&stream).expect("リーダを作れるはず");
+    let mut out = b"prefix".to_vec();
+    let result = table.decode_stream(&mut reader, 3, &mut out);
+    assert_eq!(
+        result,
+        Err(shiguredo_zstd::error::Error::IncompleteBitstream)
+    );
+    assert_eq!(out, b"prefix", "エラー時に既存の出力が書き換わらない");
+}

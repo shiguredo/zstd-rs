@@ -44,13 +44,13 @@ use crate::error::Error;
 use crate::fse::{self, FseTable};
 use crate::huffman::{self, HuffmanTable};
 use crate::spec::{
-    BLOCK_MAX_SIZE, LITERALS_LENGTH_BASE, LITERALS_LENGTH_EXTRA_BITS, MATCH_LENGTH_BASE,
-    MATCH_LENGTH_EXTRA_BITS, MAX_LITERALS_LENGTH_CODE, MAX_MATCH_LENGTH_CODE, MAX_OFFSET_CODE,
+    BLOCK_MAX_SIZE, FRAME_MAGIC, LITERALS_LENGTH_BASE, LITERALS_LENGTH_EXTRA_BITS,
+    MATCH_LENGTH_BASE, MATCH_LENGTH_EXTRA_BITS, MAX_LITERALS_LENGTH_ACCURACY_LOG,
+    MAX_LITERALS_LENGTH_CODE, MAX_MATCH_LENGTH_ACCURACY_LOG, MAX_MATCH_LENGTH_CODE,
+    MAX_OFFSET_ACCURACY_LOG, MAX_OFFSET_CODE,
 };
 use crate::xxhash;
 
-/// Zstandard フレームのマジックナンバー (RFC 8878 Section 3.1.1)。
-const FRAME_MAGIC: u32 = 0xFD2F_B528;
 /// skippable フレームのマジックナンバー範囲 (RFC 8878 Section 3.1.2)。
 const SKIPPABLE_MAGIC_MIN: u32 = 0x184D_2A50;
 const SKIPPABLE_MAGIC_MAX: u32 = 0x184D_2A5F;
@@ -83,7 +83,7 @@ const MAX_WINDOW_SIZE: u64 = 1 << 31;
 /// エンコーダが要求する窓はこれ以下である。Parquet のページを読むときは
 /// [`Decoder::set_max_window_size`] にこの値を渡すと、それより大きな窓の
 /// フレームを拒否できる。
-pub const RECOMMENDED_MAX_WINDOW_SIZE: u64 = 8 * 1024 * 1024;
+pub const RECOMMENDED_MAX_WINDOW_SIZE: u64 = crate::spec::RECOMMENDED_MAX_WINDOW_SIZE;
 
 /// 4 ストリーム形式を使える最小のリテラル数
 /// (RFC 8878 Section 3.1.1.3.1.6、Errata 7297 の訂正)。
@@ -91,12 +91,12 @@ const MIN_LITERALS_FOR_4_STREAMS: usize = 6;
 
 /// ブロック出力後の長さを計算する。
 ///
-/// `logical_len + block_size` が `usize` を超える場合、または `Vec` の
+/// `logical_len + additional_len` が `usize` を超える場合、または `Vec` の
 /// 最大長 (`isize::MAX`) を超える場合は `None` を返す。32 ビット環境で
 /// `Vec::resize` がパニックするのを防ぐ。
-fn checked_output_len(logical_len: usize, block_size: usize) -> Option<usize> {
+fn checked_output_len(logical_len: usize, additional_len: usize) -> Option<usize> {
     logical_len
-        .checked_add(block_size)
+        .checked_add(additional_len)
         .filter(|&len| len <= isize::MAX as usize)
 }
 
@@ -115,21 +115,21 @@ struct SequenceTableSpec {
 
 const LITERALS_LENGTH_TABLE_SPEC: SequenceTableSpec = SequenceTableSpec {
     max_code: MAX_LITERALS_LENGTH_CODE,
-    max_accuracy_log: 9,
+    max_accuracy_log: MAX_LITERALS_LENGTH_ACCURACY_LOG,
     default_distribution: &fse::LITERALS_LENGTH_DEFAULT_DISTRIBUTION,
     default_accuracy_log: 6,
 };
 
 const OFFSET_TABLE_SPEC: SequenceTableSpec = SequenceTableSpec {
     max_code: MAX_OFFSET_CODE,
-    max_accuracy_log: 8,
+    max_accuracy_log: MAX_OFFSET_ACCURACY_LOG,
     default_distribution: &fse::OFFSET_CODES_DEFAULT_DISTRIBUTION,
     default_accuracy_log: 5,
 };
 
 const MATCH_LENGTH_TABLE_SPEC: SequenceTableSpec = SequenceTableSpec {
     max_code: MAX_MATCH_LENGTH_CODE,
-    max_accuracy_log: 9,
+    max_accuracy_log: MAX_MATCH_LENGTH_ACCURACY_LOG,
     default_distribution: &fse::MATCH_LENGTH_DEFAULT_DISTRIBUTION,
     default_accuracy_log: 6,
 };
@@ -1564,10 +1564,8 @@ impl Decoder {
             if *logical_len - block_start + literals.len() > block_max {
                 return Err(Error::BadBlockHeader);
             }
-            let next_len = (*logical_len)
-                .checked_add(literals.len())
-                .filter(|&n| n <= isize::MAX as usize)
-                .ok_or(Error::OutputTooLarge)?;
+            let next_len =
+                checked_output_len(*logical_len, literals.len()).ok_or(Error::OutputTooLarge)?;
             if output.len() < next_len {
                 output.resize(next_len, 0);
             }
@@ -1643,10 +1641,7 @@ impl Decoder {
         // マッチのコピーは 16 バイト単位で進むため、追記上限の先に
         // 32 バイトの余白が要る。ここで確保しておけば、復号中に
         // 再確保は起きない。
-        let needed_len = target_len
-            .checked_add(32)
-            .filter(|&n| n <= isize::MAX as usize)
-            .ok_or(Error::OutputTooLarge)?;
+        let needed_len = checked_output_len(target_len, 32).ok_or(Error::OutputTooLarge)?;
         if output.len() < needed_len {
             output.resize(needed_len, 0);
         }

@@ -10,3 +10,18 @@
 ```bash
 python3 scripts/gen_test_fixtures.py
 ```
+
+## 辞書フィクスチャー
+
+`tests/fixtures/dictionary_formatted.bin` と `tests/fixtures/dictionary_frame.zst` は
+辞書あり復号のテストと fuzz 用の固定フィクスチャーであり、上記のスクリプトの
+生成対象外である。
+
+- `dictionary_formatted.bin`: [tests/helpers/common.rs](../tests/helpers/common.rs) の
+  `dictionary_samples()` から `zstd` クレートの `dict::from_samples()` で生成した
+  4096 バイトの整形済み辞書
+- `dictionary_frame.zst`: 同じ辞書を使い、`dictionary_samples()` の先頭 16 件を
+  連結したデータを libzstd のレベル 1 で圧縮したフレーム
+
+どちらも [tests/test_dictionary.rs](../tests/test_dictionary.rs) でパースと復号を
+確認している。

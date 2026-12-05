@@ -35,8 +35,10 @@ use crate::error::Error;
 use crate::fse;
 use crate::huffman;
 use crate::spec::{
-    BLOCK_MAX_SIZE, LITERALS_LENGTH_BASE, LITERALS_LENGTH_EXTRA_BITS, MATCH_LENGTH_BASE,
-    MATCH_LENGTH_EXTRA_BITS,
+    BLOCK_MAX_SIZE, FRAME_MAGIC, LITERALS_LENGTH_BASE, LITERALS_LENGTH_EXTRA_BITS,
+    MATCH_LENGTH_BASE, MATCH_LENGTH_EXTRA_BITS, MAX_LITERALS_LENGTH_ACCURACY_LOG,
+    MAX_LITERALS_LENGTH_CODE, MAX_MATCH_LENGTH_ACCURACY_LOG, MAX_MATCH_LENGTH_CODE,
+    MAX_OFFSET_ACCURACY_LOG, MAX_OFFSET_CODE,
 };
 use crate::xxhash;
 
@@ -65,7 +67,7 @@ const HISTORY_HASH_READ_SIZE: usize = 8;
 /// Window_Size に対応し、エンコーダがそれを超えるフレームを生成しないことを
 /// 推奨している。この範囲は既定分布のオフセットコード
 /// (最大オフセット `2^29 - 4`) で表せる。
-const MAX_WINDOW_LOG: u32 = 23;
+const MAX_WINDOW_LOG: u32 = crate::spec::RECOMMENDED_MAX_WINDOW_SIZE.trailing_zeros();
 
 /// 圧縮したフレームに含める付加情報を選ぶ。
 ///
@@ -166,7 +168,7 @@ fn encode_with_dictionary(
 
     let mut output = Vec::with_capacity((input.len() / 8).saturating_mul(5).max(256));
     // マジックナンバー
-    output.extend_from_slice(&0xFD2FB528u32.to_le_bytes());
+    output.extend_from_slice(&FRAME_MAGIC.to_le_bytes());
     // RFC 8878 Section 3.1.1.1.4: Frame_Content_Size は任意のヘッダ項目である。
     // Single_Segment は使わない。小さな入力で展開後のサイズがウィンドウサイズになり、
     // Block_Maximum_Size まで縮むのを避ける。サイズは 4 バイトか 8 バイトで書く。
@@ -1186,9 +1188,9 @@ fn find_and_collect_history_small(
     finder: &mut HistoryMatchFinder<'_>,
     repeat_offsets: &mut [u64; 3],
     scratch: &mut EncoderScratch,
-    ll_counts: &mut [u32; 36],
-    of_counts: &mut [u32; 32],
-    ml_counts: &mut [u32; 53],
+    ll_counts: &mut [u32; MAX_LITERALS_LENGTH_CODE + 1],
+    of_counts: &mut [u32; MAX_OFFSET_CODE + 1],
+    ml_counts: &mut [u32; MAX_MATCH_LENGTH_CODE + 1],
 ) -> Option<usize> {
     scratch.codes.clear();
     let needed = block.len();
@@ -1334,9 +1336,9 @@ fn find_and_collect_history(
     finder: &mut HistoryMatchFinder<'_>,
     repeat_offsets: &mut [u64; 3],
     scratch: &mut EncoderScratch,
-    ll_counts: &mut [u32; 36],
-    of_counts: &mut [u32; 32],
-    ml_counts: &mut [u32; 53],
+    ll_counts: &mut [u32; MAX_LITERALS_LENGTH_CODE + 1],
+    of_counts: &mut [u32; MAX_OFFSET_CODE + 1],
+    ml_counts: &mut [u32; MAX_MATCH_LENGTH_CODE + 1],
 ) -> Option<usize> {
     let Ok(slots) = <&mut [u32; 1 << HISTORY_HASH_LOG]>::try_from(finder.slots.as_mut_slice())
     else {
@@ -2537,22 +2539,22 @@ struct SequenceTypeSpec {
 }
 
 const LITERALS_LENGTH_TYPE_SPEC: SequenceTypeSpec = SequenceTypeSpec {
-    max_code: 35,
-    max_log: 9,
+    max_code: MAX_LITERALS_LENGTH_CODE,
+    max_log: MAX_LITERALS_LENGTH_ACCURACY_LOG,
     default_distribution: &fse::LITERALS_LENGTH_DEFAULT_DISTRIBUTION,
     default_log: 6,
 };
 
 const OFFSET_TYPE_SPEC: SequenceTypeSpec = SequenceTypeSpec {
-    max_code: 31,
-    max_log: 8,
+    max_code: MAX_OFFSET_CODE,
+    max_log: MAX_OFFSET_ACCURACY_LOG,
     default_distribution: &fse::OFFSET_CODES_DEFAULT_DISTRIBUTION,
     default_log: 5,
 };
 
 const MATCH_LENGTH_TYPE_SPEC: SequenceTypeSpec = SequenceTypeSpec {
-    max_code: 52,
-    max_log: 9,
+    max_code: MAX_MATCH_LENGTH_CODE,
+    max_log: MAX_MATCH_LENGTH_ACCURACY_LOG,
     default_distribution: &fse::MATCH_LENGTH_DEFAULT_DISTRIBUTION,
     default_log: 6,
 };
@@ -2847,7 +2849,7 @@ impl<'a> SequenceBitWriter<'a> {
         self.buffered = total & 7;
     }
 
-    /// 終端 1 ビットを追加し、書き出したバイト数を返す。
+    /// 終端 1 ビットを追加し、ここまでに書き出した合計バイト数を返す。
     fn finish(&mut self) -> usize {
         self.buffer |= 1u64 << self.buffered;
         let final_bytes = (self.buffered as usize / 8) + 1;
@@ -2869,9 +2871,9 @@ impl<'a> SequenceBitWriter<'a> {
 /// 呼び出し側は raw ブロックへフォールバックする。
 fn write_sequences_from_codes(
     scratch: &mut EncoderScratch,
-    ll_counts: &[u32; 36],
-    of_counts: &[u32; 32],
-    ml_counts: &[u32; 53],
+    ll_counts: &[u32; MAX_LITERALS_LENGTH_CODE + 1],
+    of_counts: &[u32; MAX_OFFSET_CODE + 1],
+    ml_counts: &[u32; MAX_MATCH_LENGTH_CODE + 1],
     out: &mut Vec<u8>,
 ) -> bool {
     let count = scratch.codes.len();

@@ -283,22 +283,44 @@ fn rejects_distributions_with_more_than_256_symbols() {
 }
 
 #[test]
+fn accepts_256_symbol_distribution() {
+    // 256 シンボルは u8 の全範囲であり、上限ちょうどとして受理する。
+    let result = fse::build_decode_table(&[2i16; 256], 9);
+    assert!(result.is_ok(), "256 シンボルの分布は受理されるはず");
+}
+
+#[test]
 fn rejects_huge_max_symbol_in_normalize_counts() {
-    // max_symbol + 1 の加算がオーバーフローする場合も panic せずエラーにする。
-    let result = fse::normalize_counts(&[1, 1], usize::MAX, 8);
-    assert!(
-        matches!(result, Err(Error::BadFseTable)),
-        "usize::MAX の max_symbol はエラーになるはず"
-    );
+    // u8 の範囲を超える max_symbol は、加算の成否によらず panic せずエラーにする。
+    for max_symbol in [usize::MAX, usize::MAX - 1, (isize::MAX as usize) / 2 + 1] {
+        let result = fse::normalize_counts(&[1, 1], max_symbol, 8);
+        assert!(
+            matches!(result, Err(Error::BadFseTable)),
+            "max_symbol = {max_symbol} はエラーになるはず"
+        );
+    }
 }
 
 #[test]
 fn rejects_huge_max_symbol_in_parse_normalized_counts() {
-    // 公開 API から usize::MAX を渡しても panic せずエラーにする。
-    let result = fse::parse_normalized_counts(&[0x01], usize::MAX, 6);
+    // 公開 API から u8 の範囲外の max_symbol を渡しても panic せずエラーにする。
+    for max_symbol in [usize::MAX, usize::MAX - 1, (isize::MAX as usize) / 2 + 1] {
+        let result = fse::parse_normalized_counts(&[0x01], max_symbol, 6);
+        assert!(
+            matches!(result, Err(Error::BadFseTable)),
+            "max_symbol = {max_symbol} はエラーになるはず"
+        );
+    }
+}
+
+#[test]
+fn rejects_too_many_symbols_in_write_normalized_counts() {
+    // 書き出し側も読み込み側と同じ 256 シンボル上限を持つ。
+    let probabilities = [2i16; 257];
+    let result = fse::write_normalized_counts(&probabilities, 9);
     assert!(
         matches!(result, Err(Error::BadFseTable)),
-        "usize::MAX の max_symbol はエラーになるはず"
+        "257 シンボルの分布は書き出せないはず"
     );
 }
 
@@ -306,15 +328,58 @@ fn rejects_huge_max_symbol_in_parse_normalized_counts() {
 fn returns_none_for_out_of_range_encode_symbols() {
     let table = fse::build_decode_table(&[16, 16, 16, 16], 6).expect("テーブルを構築できるはず");
     let encode_table = fse::FseEncodeTable::from_decode_table(&table, 3);
+    let valid_state = encode_table
+        .first_state(0)
+        .expect("有効なシンボルの state があるはず");
+    assert!(encode_table.encode_transition(0, valid_state).is_some());
     assert_eq!(encode_table.first_state(4), None);
-    assert_eq!(encode_table.encode_transition(4, 0), None);
+    assert_eq!(encode_table.encode_transition(4, valid_state), None);
 }
 
 #[test]
-fn from_decode_table_handles_huge_max_symbol_without_panic() {
+fn from_decode_table_preserves_valid_symbols_with_huge_max_symbol() {
     // usize::MAX でも巨大な Vec を確保せず、表にないシンボルは None になる。
     let table = fse::build_decode_table(&[16, 16, 16, 16], 6).expect("テーブルを構築できるはず");
     let encode_table = fse::FseEncodeTable::from_decode_table(&table, usize::MAX);
+    let valid_state = encode_table
+        .first_state(0)
+        .expect("有効なシンボルの state は残るはず");
+    assert!(encode_table.encode_transition(0, valid_state).is_some());
     assert_eq!(encode_table.first_state(255), None);
     assert_eq!(encode_table.encode_transition(255, 0), None);
+}
+
+#[test]
+fn accepts_256_symbol_encode_table() {
+    // 256 シンボルちょうどの表でも、最後のシンボル 255 が落ちない。
+    let table = fse::build_decode_table(&[2i16; 256], 9).expect("テーブルを構築できるはず");
+    let encode_table = fse::FseEncodeTable::from_decode_table(&table, 255);
+    let valid_state = encode_table
+        .first_state(255)
+        .expect("シンボル 255 の state があるはず");
+    assert!(
+        encode_table.encode_transition(255, valid_state).is_some(),
+        "シンボル 255 の遷移を逆算できるはず"
+    );
+}
+
+#[test]
+fn encode_transition_rejects_next_state_above_u32() {
+    // u32 に収まらない next_state を u32 に切り詰めて誤って受理しない。
+    let table = fse::build_decode_table(&[16, 16, 16, 16], 6).expect("テーブルを構築できるはず");
+    let encode_table = fse::FseEncodeTable::from_decode_table(&table, 3);
+    if let Ok(huge) = usize::try_from(u64::from(u32::MAX) + 1) {
+        assert_eq!(encode_table.encode_transition(0, huge), None);
+    }
+}
+
+#[test]
+fn encode_two_state_symbols_rejects_out_of_range_symbols() {
+    // 公開 API は範囲外シンボルで panic せず BadFseTable を返す。
+    let table = fse::build_decode_table(&[16, 16, 16, 16], 6).expect("テーブルを構築できるはず");
+    let encode_table = fse::FseEncodeTable::from_decode_table(&table, 3);
+    assert_eq!(
+        fse::encode_two_state_symbols(&encode_table, &[4, 4]),
+        Err(Error::BadFseTable)
+    );
 }

@@ -34,7 +34,7 @@ pub enum Error {
     FrameContentSizeMismatch,
     /// フレームが要求するウィンドウサイズが本デコーダの上限を超えている
     WindowTooLarge,
-    /// 展開後のデータが呼び出し側が指定した上限を超えている
+    /// 展開後のデータが上限を超えている、または出力を確保できない
     OutputTooLarge,
     /// フレームが要求する辞書と、渡された辞書の ID が一致しない
     DictionaryMismatch,
@@ -61,7 +61,7 @@ impl fmt::Display for Error {
             Self::ChecksumMismatch => "content checksum mismatch",
             Self::FrameContentSizeMismatch => "decoded size does not match frame content size",
             Self::WindowTooLarge => "required window size exceeds the decoder limit",
-            Self::OutputTooLarge => "decoded output exceeds the limit",
+            Self::OutputTooLarge => "decoded output exceeds the limit or cannot be allocated",
             Self::DictionaryMismatch => "dictionary id does not match the frame",
             Self::BadDictionary => "invalid dictionary",
             Self::EmptyInput => "input is empty",

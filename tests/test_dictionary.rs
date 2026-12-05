@@ -3,6 +3,7 @@
 //! 生の内容辞書と整形済み辞書のパース、および壊れた辞書の拒否を確認する。
 //! 整形済み辞書は `zstd --train` と同じ形式の辞書を libzstd で生成する。
 
+use shiguredo_zstd::decoder;
 use shiguredo_zstd::dictionary::Dictionary;
 use shiguredo_zstd::error::Error;
 
@@ -16,6 +17,12 @@ fn trained_dictionary() -> Vec<u8> {
 
 /// 整形済み辞書のヘッダ長 (マジックナンバー 4 バイト + Dictionary_ID 4 バイト)。
 const FORMATTED_HEADER_LEN: usize = 8;
+
+/// テスト用フィクスチャを読み込む。
+fn fixture(name: &str) -> Vec<u8> {
+    let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
+    std::fs::read(&path).expect("フィクスチャを読めるはず")
+}
 
 #[test]
 fn parses_raw_content_dictionary() {
@@ -33,6 +40,33 @@ fn parses_short_raw_content_dictionary() {
     let dictionary = Dictionary::parse(data).expect("短い生の内容辞書を読めるはず");
     assert_eq!(dictionary.id(), 0);
     assert_eq!(dictionary.content(), data);
+}
+
+#[test]
+fn parses_exactly_eight_byte_raw_content_dictionary() {
+    // 8 バイトちょうどは生の内容辞書の下限として受理する。
+    let data = [0u8; 8];
+    let dictionary = Dictionary::parse(&data).expect("8 バイトの生の内容辞書を読めるはず");
+    assert_eq!(dictionary.id(), 0);
+    assert_eq!(dictionary.content(), &data[..]);
+}
+
+#[test]
+fn parses_formatted_dictionary_fixture() {
+    // コミット済みの整形済み辞書が zstd-rs でパースできることを CI で固定する。
+    let data = fixture("dictionary_formatted.bin");
+    let dictionary = Dictionary::parse(&data).expect("整形済み辞書フィクスチャを読めるはず");
+    assert!(!dictionary.content().is_empty());
+}
+
+#[test]
+fn decodes_frame_with_formatted_dictionary_fixture() {
+    // fuzz の固定シードに使う、辞書を参照するフレームを CI で復号する。
+    let dictionary = fixture("dictionary_formatted.bin");
+    let frame = fixture("dictionary_frame.zst");
+    let decoded = decoder::decode_using_dictionary(&frame, &dictionary)
+        .expect("辞書を参照するフレームを復号できるはず");
+    assert_eq!(decoded.len(), 1622, "復号結果の長さが元データと一致しない");
 }
 
 #[test]
@@ -93,6 +127,21 @@ fn rejects_repeat_offset_larger_than_content() {
     assert!(
         matches!(Dictionary::parse(&data), Err(Error::BadDictionary)),
         "内容サイズを超えるリピートオフセットは拒否するはず"
+    );
+}
+
+#[test]
+fn accepts_repeat_offset_equal_to_content() {
+    // リピートオフセットが内容サイズと等しい場合は受理する。
+    let mut data = trained_dictionary();
+    let parsed = Dictionary::parse(&data).expect("整形済み辞書を読めるはず");
+    let content_len = parsed.content().len();
+    let repeat_start = data.len() - content_len - 12;
+    let equal = u32::try_from(content_len).expect("内容サイズは u32 に収まる");
+    data[repeat_start..repeat_start + 4].copy_from_slice(&equal.to_le_bytes());
+    assert!(
+        Dictionary::parse(&data).is_ok(),
+        "内容サイズと等しいリピートオフセットは受理するはず"
     );
 }
 

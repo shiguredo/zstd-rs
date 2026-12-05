@@ -17,6 +17,22 @@ pub(crate) const MAX_MATCH_LENGTH_CODE: usize = 52;
 /// 明記しており、これに合わせる。
 pub(crate) const MAX_OFFSET_CODE: usize = 31;
 
+/// FSE のシンボル数 (`u8` で表せる範囲)。
+pub(crate) const MAX_FSE_SYMBOLS: usize = 1 << 8;
+
+/// シーケンス種別ごとの FSE accuracy log 上限
+/// (RFC 8878 Section 3.1.1.3.2.1: LL / ML は 9、OF は 8)。
+pub(crate) const MAX_LITERALS_LENGTH_ACCURACY_LOG: u8 = 9;
+pub(crate) const MAX_OFFSET_ACCURACY_LOG: u8 = 8;
+pub(crate) const MAX_MATCH_LENGTH_ACCURACY_LOG: u8 = 9;
+
+/// Zstandard フレームのマジックナンバー (RFC 8878 Section 3.1.1)。
+pub(crate) const FRAME_MAGIC: u32 = 0xFD2F_B528;
+
+/// 相互運用のために推奨されるウィンドウサイズの上限
+/// (RFC 8878 Section 3.1.1.1.2)。
+pub(crate) const RECOMMENDED_MAX_WINDOW_SIZE: u64 = 8 * 1024 * 1024;
+
 /// リテラル長コードのベース値 (RFC 8878 Section 3.1.1.3.2.1.1 Table 16)。
 pub(crate) const LITERALS_LENGTH_BASE: [u32; 36] = [
     0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, //
