@@ -131,11 +131,11 @@ GitHub Actions のベンチマークでは、`ubuntu-26.04` イメージ (x86_64
 
 zstd-rs は性能を優先していないライブラリですが、性能改善提案は受け付けています。
 
-[時雨堂 Discord](https://discord.gg/shiguredo) で改善提案を共有いただいた方々です。
+時雨堂コミュニティの Discord https://discord.gg/shiguredo で改善提案を共有いただいた方々です。
 
-- @cp-20
-- @serinuntius
-- @conao3
+- [@cp-20](https://github.com/cp-20)
+- [@serinuntius](https://github.com/serinuntius)
+- [@conao3](https://github.com/conao3)
 
 ## Zstandard ライセンス
 
