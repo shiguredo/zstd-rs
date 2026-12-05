@@ -302,26 +302,48 @@ fn rejects_huge_max_symbol_in_normalize_counts() {
 }
 
 #[test]
-fn rejects_huge_max_symbol_in_parse_normalized_counts() {
-    // 公開 API から u8 の範囲外の max_symbol を渡しても panic せずエラーにする。
-    for max_symbol in [usize::MAX, usize::MAX - 1, (isize::MAX as usize) / 2 + 1] {
-        let result = fse::parse_normalized_counts(&[0x01], max_symbol, 6);
+fn rejects_max_symbol_at_or_above_256_in_parse_normalized_counts() {
+    // 有効な 2 シンボルの記述を使い、max_symbol の上限だけを検証する。
+    let description =
+        fse::write_normalized_counts(&[31, 1], 5).expect("有効な分布は書き出せるはず");
+    let (accepted, consumed) = fse::parse_normalized_counts(&description, 255, 9)
+        .expect("max_symbol = 255 は受理するはず");
+    assert_eq!(accepted.probabilities, vec![31i16, 1]);
+    assert_eq!(accepted.accuracy_log, 5);
+    assert_eq!(consumed, description.len());
+    for max_symbol in [256, 257] {
         assert!(
-            matches!(result, Err(Error::BadFseTable)),
-            "max_symbol = {max_symbol} はエラーになるはず"
+            matches!(
+                fse::parse_normalized_counts(&description, max_symbol, 9),
+                Err(Error::BadFseTable)
+            ),
+            "max_symbol = {max_symbol} は拒否するはず"
         );
     }
 }
 
 #[test]
 fn rejects_too_many_symbols_in_write_normalized_counts() {
-    // 書き出し側も読み込み側と同じ 256 シンボル上限を持つ。
-    let probabilities = [2i16; 257];
+    // 合計をテーブルサイズに合わせ、長さガードだけが拒否理由になるようにする。
+    let mut probabilities = [2i16; 257];
+    probabilities[256] = 0;
     let result = fse::write_normalized_counts(&probabilities, 9);
     assert!(
         matches!(result, Err(Error::BadFseTable)),
         "257 シンボルの分布は書き出せないはず"
     );
+}
+
+#[test]
+fn round_trips_normalized_counts_with_256_symbols() {
+    // 256 シンボルちょうどの write -> parse 往復を固定する。
+    let probabilities = [2i16; 256];
+    let description =
+        fse::write_normalized_counts(&probabilities, 9).expect("256 シンボルは書き出せるはず");
+    let (parsed, consumed) =
+        fse::parse_normalized_counts(&description, 255, 9).expect("256 シンボルは読めるはず");
+    assert_eq!(parsed.probabilities, probabilities);
+    assert_eq!(consumed, description.len());
 }
 
 #[test]

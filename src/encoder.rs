@@ -67,7 +67,9 @@ const HISTORY_HASH_READ_SIZE: usize = 8;
 /// Window_Size に対応し、エンコーダがそれを超えるフレームを生成しないことを
 /// 推奨している。この範囲は既定分布のオフセットコード
 /// (最大オフセット `2^29 - 4`) で表せる。
-const MAX_WINDOW_LOG: u32 = crate::spec::RECOMMENDED_MAX_WINDOW_SIZE.trailing_zeros();
+const MAX_WINDOW_LOG: u32 = crate::spec::RECOMMENDED_MAX_WINDOW_SIZE.ilog2();
+const _: () = assert!(MAX_WINDOW_LOG >= 10);
+const _: () = assert!(MAX_WINDOW_LOG <= 31);
 
 /// 圧縮したフレームに含める付加情報を選ぶ。
 ///
