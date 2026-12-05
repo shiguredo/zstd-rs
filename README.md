@@ -57,6 +57,21 @@ let decoded = decoder::decode(&compressed).expect("復号できる");
 assert_eq!(decoded, input);
 ```
 
+### フレームの付加情報を選ぶ
+
+`EncoderOptions` を使うと、フレームに含める `Frame_Content_Size` と
+`Content_Checksum` を選べます。
+
+```rust
+use shiguredo_zstd::encoder;
+
+let options = encoder::EncoderOptions {
+    write_content_size: false,
+    write_checksum: false,
+};
+let compressed = encoder::encode_with_options(b"hello", options).expect("圧縮できる");
+```
+
 ### 辞書を使う
 
 ```rust

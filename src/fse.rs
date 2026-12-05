@@ -746,9 +746,13 @@ pub struct FseEncodeTable {
 
 impl FseEncodeTable {
     /// 復号テーブルからエンコードテーブルを組み立てる。
+    ///
+    /// FSE のシンボルは `u8` なので、`max_symbol` が 255 を超える場合は
+    /// 256 シンボル分の表にする。巨大な `max_symbol` を渡されても、
+    /// 過大な `Vec` を確保しない。
     pub fn from_decode_table(table: &FseTable, max_symbol: usize) -> Self {
-        let mut transitions: Vec<Vec<(usize, u8, u32)>> =
-            vec![Vec::new(); max_symbol.saturating_add(1)];
+        let symbol_count = max_symbol.saturating_add(1).min(256);
+        let mut transitions: Vec<Vec<(usize, u8, u32)>> = vec![Vec::new(); symbol_count];
         for (state, entry) in table.entries.iter().enumerate() {
             let symbol = usize::from(entry.symbol);
             if symbol < transitions.len() {

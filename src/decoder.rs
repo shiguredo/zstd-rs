@@ -28,7 +28,7 @@
 //! 参照実装 v1.6.0 との相互運用を優先するため、次の点で RFC 8878 の
 //! 文言と異なる。
 //!
-//! - 展開量が `Window_Size` に達した時点で辞書を無効にする
+//! - ブロック開始時点で展開量が `Window_Size` 以上なら辞書を無効にする
 //!   (RFC は `Window_Size` 以下の間は参照可能とする)
 //! - `Window_Size` と同じ距離のオフセットを許可する
 //!   (RFC は `Window_Size` より小さいことを求める)
@@ -80,7 +80,7 @@ const MAX_WINDOW_SIZE: u64 = 1 << 31;
 ///
 /// RFC 8878 Section 3.1.1.1.2 は、デコーダが 8 MB まで対応し、エンコーダが
 /// それより大きなウィンドウを要求しないことを推奨している。本クレートの
-/// エンコーダはこれより小さい窓しか要求しない。Parquet のページを読むときは
+/// エンコーダが要求する窓はこれ以下である。Parquet のページを読むときは
 /// [`Decoder::set_max_window_size`] にこの値を渡すと、それより大きな窓の
 /// フレームを拒否できる。
 pub const RECOMMENDED_MAX_WINDOW_SIZE: u64 = 8 * 1024 * 1024;
@@ -88,6 +88,17 @@ pub const RECOMMENDED_MAX_WINDOW_SIZE: u64 = 8 * 1024 * 1024;
 /// 4 ストリーム形式を使える最小のリテラル数
 /// (RFC 8878 Section 3.1.1.3.1.6、Errata 7297 の訂正)。
 const MIN_LITERALS_FOR_4_STREAMS: usize = 6;
+
+/// ブロック出力後の長さを計算する。
+///
+/// `logical_len + block_size` が `usize` を超える場合、または `Vec` の
+/// 最大長 (`isize::MAX`) を超える場合は `None` を返す。32 ビット環境で
+/// `Vec::resize` がパニックするのを防ぐ。
+fn checked_output_len(logical_len: usize, block_size: usize) -> Option<usize> {
+    logical_len
+        .checked_add(block_size)
+        .filter(|&len| len <= isize::MAX as usize)
+}
 
 /// シーケンス種別ごとの FSE テーブル仕様。
 struct SequenceTableSpec {
@@ -914,10 +925,8 @@ impl Decoder {
                     if logical_len - start + block_size > max_output_size {
                         return Err(Error::OutputTooLarge);
                     }
-                    let next_len = logical_len
-                        .checked_add(block_size)
-                        .filter(|&n| n <= isize::MAX as usize)
-                        .ok_or(Error::OutputTooLarge)?;
+                    let next_len =
+                        checked_output_len(logical_len, block_size).ok_or(Error::OutputTooLarge)?;
                     if output.len() < next_len {
                         output.resize(next_len, 0);
                     }
@@ -935,10 +944,8 @@ impl Decoder {
                     if logical_len - start + block_size > max_output_size {
                         return Err(Error::OutputTooLarge);
                     }
-                    let next_len = logical_len
-                        .checked_add(block_size)
-                        .filter(|&n| n <= isize::MAX as usize)
-                        .ok_or(Error::OutputTooLarge)?;
+                    let next_len =
+                        checked_output_len(logical_len, block_size).ok_or(Error::OutputTooLarge)?;
                     if output.len() < next_len {
                         output.resize(next_len, 0);
                     }
@@ -2278,4 +2285,21 @@ fn raw_field(bytes: &[u8], bit_offset: usize, bits: u32) -> usize {
         value |= usize::from(bit) << i;
     }
     value
+}
+
+#[cfg(test)]
+mod tests {
+    use super::checked_output_len;
+
+    #[test]
+    fn checked_output_len_rejects_lengths_above_isize_max() {
+        // Vec の最大長は isize::MAX なので、それを超える長さは拒否する。
+        assert_eq!(checked_output_len(isize::MAX as usize, 1), None);
+        assert_eq!(
+            checked_output_len(isize::MAX as usize - 1, 1),
+            Some(isize::MAX as usize)
+        );
+        // usize の加算がオーバーフローする場合も拒否する。
+        assert_eq!(checked_output_len(usize::MAX, 1), None);
+    }
 }

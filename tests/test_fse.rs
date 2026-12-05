@@ -3,6 +3,7 @@
 //! 既定分布から構築した復号テーブルを RFC 8878 Appendix A の表と
 //! 突き合わせて検証する (テーブル構築アルゴリズムの正しさの直接証拠)。
 
+use shiguredo_zstd::error::Error;
 use shiguredo_zstd::fse;
 
 /// RFC 8878 Appendix A.1 の復号テーブル (state, symbol, nb_bits, baseline)。
@@ -267,4 +268,53 @@ fn rejects_accuracy_log_out_of_range() {
         fse::normalize_counts(&[1, 1], 1, 10).is_err(),
         "大きすぎる accuracy log でエラーになるはず"
     );
+}
+
+#[test]
+fn rejects_distributions_with_more_than_256_symbols() {
+    // FSE のシンボルは u8 なので、257 個以上の分布は受け付けない。
+    let mut probabilities = vec![1i16; 257];
+    probabilities[255] = 0;
+    let result = fse::build_decode_table(&probabilities, 8);
+    assert!(
+        matches!(result, Err(Error::BadFseTable)),
+        "257 シンボルの分布はエラーになるはず"
+    );
+}
+
+#[test]
+fn rejects_huge_max_symbol_in_normalize_counts() {
+    // max_symbol + 1 の加算がオーバーフローする場合も panic せずエラーにする。
+    let result = fse::normalize_counts(&[1, 1], usize::MAX, 8);
+    assert!(
+        matches!(result, Err(Error::BadFseTable)),
+        "usize::MAX の max_symbol はエラーになるはず"
+    );
+}
+
+#[test]
+fn rejects_huge_max_symbol_in_parse_normalized_counts() {
+    // 公開 API から usize::MAX を渡しても panic せずエラーにする。
+    let result = fse::parse_normalized_counts(&[0x01], usize::MAX, 6);
+    assert!(
+        matches!(result, Err(Error::BadFseTable)),
+        "usize::MAX の max_symbol はエラーになるはず"
+    );
+}
+
+#[test]
+fn returns_none_for_out_of_range_encode_symbols() {
+    let table = fse::build_decode_table(&[16, 16, 16, 16], 6).expect("テーブルを構築できるはず");
+    let encode_table = fse::FseEncodeTable::from_decode_table(&table, 3);
+    assert_eq!(encode_table.first_state(4), None);
+    assert_eq!(encode_table.encode_transition(4, 0), None);
+}
+
+#[test]
+fn from_decode_table_handles_huge_max_symbol_without_panic() {
+    // usize::MAX でも巨大な Vec を確保せず、表にないシンボルは None になる。
+    let table = fse::build_decode_table(&[16, 16, 16, 16], 6).expect("テーブルを構築できるはず");
+    let encode_table = fse::FseEncodeTable::from_decode_table(&table, usize::MAX);
+    assert_eq!(encode_table.first_state(255), None);
+    assert_eq!(encode_table.encode_transition(255, 0), None);
 }

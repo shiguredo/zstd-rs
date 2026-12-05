@@ -13,38 +13,17 @@ use std::path::{Path, PathBuf};
 
 use shiguredo_zstd::{decoder, encoder};
 
+#[path = "helpers/common.rs"]
+mod helpers;
+
+use helpers::{dictionary_samples, incompressible, trained_dictionary};
+
 /// `zstd` クレートを経由して `libzstd` で復号する。
 ///
 /// `capacity` は展開後のサイズの上限である。Frame_Content_Size を持たない
 /// フレームもあるため、呼び出し側が展開後のサイズを渡す。
 fn decode_with_libzstd(compressed: &[u8], capacity: usize) -> Vec<u8> {
     zstd::bulk::decompress(compressed, capacity).expect("libzstd が復号できるはず")
-}
-
-/// 決定的な乱数で、圧縮が効きにくいデータを作る。
-fn incompressible(len: usize, seed: u64) -> Vec<u8> {
-    let mut state = seed | 1;
-    (0..len)
-        .map(|_| {
-            // xorshift64
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            (state >> 33) as u8
-        })
-        .collect()
-}
-
-/// 整形済み辞書の学習に使うサンプルを作る。
-fn dictionary_samples() -> Vec<Vec<u8>> {
-    (0..64u64)
-        .map(|index| {
-            let mut sample = format!("user{index}: ").into_bytes();
-            sample.extend_from_slice(&incompressible(64, index + 1));
-            sample.extend_from_slice(b" status=ok path=/api/v1/items\n");
-            sample
-        })
-        .collect()
 }
 
 /// zstd-rs で圧縮したデータが、`libzstd` で復号すると元に戻ることを確認する。
@@ -141,7 +120,7 @@ fn libzstd_decodes_frames_with_trained_dictionary() {
     // zstd --train が作る整形済み辞書 (エントロピー表とリピートオフセットを持つ)
     // と同じ形式の辞書を使った圧縮結果を、libzstd が復号できること。
     let samples = dictionary_samples();
-    let dictionary = zstd::dict::from_samples(&samples, 4096).expect("辞書を作れるはず");
+    let dictionary = trained_dictionary(&samples);
 
     // 辞書の内容をそのまま含む入力を圧縮する
     let mut data = Vec::new();
@@ -171,7 +150,7 @@ fn zstd_rs_decodes_libzstd_frames_with_trained_dictionary() {
     // libzstd が整形済み辞書で圧縮したフレームを、zstd-rs が復号できること。
     // 復号器が辞書の Huffman 表・FSE 表・リピートオフセットを使う経路を確認する。
     let samples = dictionary_samples();
-    let dictionary = zstd::dict::from_samples(&samples, 4096).expect("辞書を作れるはず");
+    let dictionary = trained_dictionary(&samples);
 
     let mut data = Vec::new();
     for sample in samples.iter().take(16) {

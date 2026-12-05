@@ -6,24 +6,12 @@
 use shiguredo_zstd::dictionary::Dictionary;
 use shiguredo_zstd::error::Error;
 
+#[path = "helpers/common.rs"]
+mod helpers;
+
 /// `zstd --train` 相当の整形済み辞書を作る。
 fn trained_dictionary() -> Vec<u8> {
-    let samples: Vec<Vec<u8>> = (0..64u64)
-        .map(|index| {
-            let mut sample = format!("user{index}: ").into_bytes();
-            let mut state = index + 1;
-            for _ in 0..64 {
-                // xorshift64 で決定的な疑似乱数を作る
-                state ^= state << 13;
-                state ^= state >> 7;
-                state ^= state << 17;
-                sample.push((state >> 33) as u8);
-            }
-            sample.extend_from_slice(b" status=ok path=/api/v1/items\n");
-            sample
-        })
-        .collect();
-    zstd::dict::from_samples(&samples, 4096).expect("辞書を作れるはず")
+    helpers::trained_dictionary(&helpers::dictionary_samples())
 }
 
 /// 整形済み辞書のヘッダ長 (マジックナンバー 4 バイト + Dictionary_ID 4 バイト)。

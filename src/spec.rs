@@ -1,6 +1,6 @@
 //! RFC 8878 の仕様定数。
 //!
-//! フレーム・ブロック・リテラル・シーケンスの定数を、復号器と圧縮器で
+//! フレーム・ブロック・リテラル・シーケンスの定数を、復号器・圧縮器・辞書で
 //! 共有する。RFC 8878 の節番号は本実装時点のものを指し、RFC は将来
 //! 改訂される可能性がある。
 
@@ -9,7 +9,7 @@ pub(crate) const BLOCK_MAX_SIZE: usize = 128 * 1024;
 
 /// リテラル長コードの最大値 (RFC 8878 Section 3.1.1.3.2.1.1)。
 pub(crate) const MAX_LITERALS_LENGTH_CODE: usize = 35;
-/// 一致長コードの最大値。
+/// 一致長コードの最大値 (RFC 8878 Section 3.1.1.3.2.1.1)。
 pub(crate) const MAX_MATCH_LENGTH_CODE: usize = 52;
 /// オフセットコードの最大値。
 ///

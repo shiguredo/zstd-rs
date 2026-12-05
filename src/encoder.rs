@@ -108,7 +108,7 @@ pub fn encode(input: &[u8]) -> Result<Vec<u8>, Error> {
 /// 1 つの Zstandard フレームを `output` の末尾へ追記する。
 ///
 /// 展開後のサイズとチェックサムは書き込まず、辞書も使わない。
-/// ウィンドウは [`crate::decoder::RECOMMENDED_MAX_WINDOW_SIZE`] より小さい。
+/// ウィンドウは [`crate::decoder::RECOMMENDED_MAX_WINDOW_SIZE`] 以下である。
 /// 空の入力でも、空の内容を表すフレームを追記する。縮まないデータは
 /// raw ブロックに格納するので、増えるのはフレームとブロックのヘッダだけである。
 /// 既に `output` にあるバイトはそのまま残る。
@@ -2826,8 +2826,14 @@ impl<'a> SequenceBitWriter<'a> {
     }
 
     /// `value` の下位 `nb` ビットを LSB から順に追加する。
+    ///
+    /// 呼び出し側は `value` が `nb` ビットに収まっていること、`nb <= 56` で
+    /// あることを保証すること。`buffered` は 0..8 の範囲なので、
+    /// `buffered + nb` は 63 以下になり、64 ビットのシフトを避けられる。
     #[inline(always)]
     fn push(&mut self, value: u64, nb: u32) {
+        debug_assert!(nb <= 56, "at most 56 bits can be pushed at once");
+        debug_assert!(value < (1u64 << nb), "value must fit in the lower nb bits");
         debug_assert!(
             self.pos + 8 <= self.out.len(),
             "write buffer must keep eight bytes"

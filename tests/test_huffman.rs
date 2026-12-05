@@ -117,3 +117,16 @@ fn rejects_over_consuming_stream() {
         Err(shiguredo_zstd::error::Error::IncompleteBitstream)
     );
 }
+
+#[test]
+fn rejects_output_length_overflow() {
+    // out.len() + count が usize を超える場合は OutputTooLarge を返す。
+    let weights = [4u8, 3, 2, 0, 1];
+    let table = huffman::build_table_from_weights(&weights).expect("テーブルを構築できるはず");
+    let stream = [0x10u8, 0x0D];
+    let mut reader = BackwardBitReader::new(&stream).expect("リーダを作れるはず");
+    let mut out = vec![0u8; 1];
+    let result = table.decode_stream(&mut reader, usize::MAX, &mut out);
+    assert_eq!(result, Err(shiguredo_zstd::error::Error::OutputTooLarge));
+    assert_eq!(out, vec![0u8; 1], "エラー時に出力が書き換わらない");
+}

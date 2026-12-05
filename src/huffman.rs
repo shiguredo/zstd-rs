@@ -16,7 +16,7 @@ use crate::fse;
 
 /// Huffman コード長の上限 (RFC 8878 Section 4.2.1)。
 pub const MAX_CODE_LENGTH: u8 = 11;
-/// 重みの最大値。
+/// 重みの最大値 (RFC 8878 Section 4.2.1)。
 pub const MAX_WEIGHT: u8 = 11;
 const TABLE_CAP: usize = 1 << MAX_CODE_LENGTH;
 const TABLE_MASK: usize = TABLE_CAP - 1;
