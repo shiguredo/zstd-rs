@@ -35,6 +35,18 @@ fn incompressible(len: usize, seed: u64) -> Vec<u8> {
         .collect()
 }
 
+/// 整形済み辞書の学習に使うサンプルを作る。
+fn dictionary_samples() -> Vec<Vec<u8>> {
+    (0..64u64)
+        .map(|index| {
+            let mut sample = format!("user{index}: ").into_bytes();
+            sample.extend_from_slice(&incompressible(64, index + 1));
+            sample.extend_from_slice(b" status=ok path=/api/v1/items\n");
+            sample
+        })
+        .collect()
+}
+
 /// zstd-rs で圧縮したデータが、`libzstd` で復号すると元に戻ることを確認する。
 fn assert_libzstd_round_trip(data: &[u8], label: &str) {
     let compressed = encoder::encode(data).expect("圧縮できるはず");
@@ -128,14 +140,7 @@ fn libzstd_decodes_dictionary_frames() {
 fn libzstd_decodes_frames_with_trained_dictionary() {
     // zstd --train が作る整形済み辞書 (エントロピー表とリピートオフセットを持つ)
     // と同じ形式の辞書を使った圧縮結果を、libzstd が復号できること。
-    let samples: Vec<Vec<u8>> = (0..64u64)
-        .map(|index| {
-            let mut sample = format!("user{index}: ").into_bytes();
-            sample.extend_from_slice(&incompressible(64, index + 1));
-            sample.extend_from_slice(b" status=ok path=/api/v1/items\n");
-            sample
-        })
-        .collect();
+    let samples = dictionary_samples();
     let dictionary = zstd::dict::from_samples(&samples, 4096).expect("辞書を作れるはず");
 
     // 辞書の内容をそのまま含む入力を圧縮する
@@ -157,6 +162,35 @@ fn libzstd_decodes_frames_with_trained_dictionary() {
     );
     println!(
         "libzstd で復号できることを確認 (整形済み辞書 {} バイト)",
+        dictionary.len()
+    );
+}
+
+#[test]
+fn zstd_rs_decodes_libzstd_frames_with_trained_dictionary() {
+    // libzstd が整形済み辞書で圧縮したフレームを、zstd-rs が復号できること。
+    // 復号器が辞書の Huffman 表・FSE 表・リピートオフセットを使う経路を確認する。
+    let samples = dictionary_samples();
+    let dictionary = zstd::dict::from_samples(&samples, 4096).expect("辞書を作れるはず");
+
+    let mut data = Vec::new();
+    for sample in samples.iter().take(16) {
+        data.extend_from_slice(sample);
+    }
+
+    let mut compressor =
+        zstd::bulk::Compressor::with_dictionary(1, &dictionary).expect("圧縮器を用意できるはず");
+    let compressed = compressor
+        .compress(&data)
+        .expect("libzstd で圧縮できるはず");
+    let decoded = decoder::decode_using_dictionary(&compressed, &dictionary)
+        .expect("zstd-rs が整形済み辞書で復号できるはず");
+    assert_eq!(
+        decoded, data,
+        "libzstd の整形済み辞書フレームの復号結果が元データと一致しない"
+    );
+    println!(
+        "zstd-rs で復号できることを確認 (libzstd の整形済み辞書 {} バイト)",
         dictionary.len()
     );
 }

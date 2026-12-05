@@ -33,10 +33,13 @@ use alloc::vec::Vec;
 use crate::dictionary::Dictionary;
 use crate::error::Error;
 use crate::fse;
+use crate::huffman;
+use crate::spec::{
+    BLOCK_MAX_SIZE, LITERALS_LENGTH_BASE, LITERALS_LENGTH_EXTRA_BITS, MATCH_LENGTH_BASE,
+    MATCH_LENGTH_EXTRA_BITS,
+};
 use crate::xxhash;
 
-/// ブロックの最大サイズ (RFC 8878 Section 3.1.1.2.4)。
-const BLOCK_MAX_SIZE: usize = 128 * 1024;
 /// マッチ最小長。
 const MIN_MATCH: usize = 4;
 /// 辞書・ブロック内探索のハッシュテーブルのビット数。
@@ -63,36 +66,6 @@ const HISTORY_HASH_READ_SIZE: usize = 8;
 /// 推奨している。この範囲は既定分布のオフセットコード
 /// (最大オフセット `2^29 - 4`) で表せる。
 const MAX_WINDOW_LOG: u32 = 23;
-
-/// リテラル長コードのベース値 (RFC 8878 Section 3.1.1.3.2.1.1 Table 16)。
-const LITERALS_LENGTH_BASE: [u32; 36] = [
-    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, //
-    16, 18, 20, 22, 24, 28, 32, 40, 48, 64, 128, 256, 512, 1024, 2048, 4096, //
-    8192, 16384, 32768, 65536,
-];
-
-/// リテラル長コードの追加ビット数 (RFC 8878 Section 3.1.1.3.2.1.1 Table 16)。
-const LITERALS_LENGTH_EXTRA_BITS: [u8; 36] = [
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, //
-    1, 1, 1, 1, 2, 2, 3, 3, 4, 6, 7, 8, 9, 10, 11, 12, //
-    13, 14, 15, 16,
-];
-
-/// 一致長コードのベース値 (RFC 8878 Section 3.1.1.3.2.1.1 Table 17)。
-const MATCH_LENGTH_BASE: [u32; 53] = [
-    3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, //
-    19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, //
-    35, 37, 39, 41, 43, 47, 51, 59, 67, 83, 99, 131, 259, 515, 1027, 2051, //
-    4099, 8195, 16387, 32771, 65539,
-];
-
-/// 一致長コードの追加ビット数 (RFC 8878 Section 3.1.1.3.2.1.1 Table 17)。
-const MATCH_LENGTH_EXTRA_BITS: [u8; 53] = [
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, //
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, //
-    1, 1, 1, 1, 2, 2, 3, 3, 4, 4, 5, 7, 8, 9, 10, 11, //
-    12, 13, 14, 15, 16,
-];
 
 /// 圧縮したフレームに含める付加情報を選ぶ。
 ///
@@ -1580,8 +1553,6 @@ fn find_and_collect_history(
     Some(needed - lit_out.len())
 }
 
-/// Huffman コード長の上限 (RFC 8878 Section 4.2.1)。
-const MAX_CODE_LENGTH: u8 = 11;
 /// 4 ストリーム形式に切り替えるリテラル数の閾値
 /// (参照実装 ZSTD_compressLiterals と同じ 256)。
 const FOUR_STREAMS_MIN_LITERALS: usize = 256;
@@ -1811,7 +1782,7 @@ pub fn build_huffman_table(counts: &[u32; 256], max_table_log: u8) -> Option<Huf
     // 表せる深さの範囲と、シンボル数を表すのに必要な最小の深さを検査する。
     // これを満たさないと完全な木を max_table_log 以下に収められない。
     let min_depth = (usize::BITS - (present - 1).leading_zeros()) as u8;
-    if !(5..=MAX_CODE_LENGTH).contains(&max_table_log) || max_table_log < min_depth {
+    if !(5..=huffman::MAX_CODE_LENGTH).contains(&max_table_log) || max_table_log < min_depth {
         return None;
     }
 
@@ -2014,9 +1985,9 @@ fn build_huffman_plan(
     let min_bits_symbol = 31 - (max_symbol as u32).leading_zeros() + 2;
     let min_bits = min_bits_src.min(min_bits_symbol);
     let table_log = max_bits_src
-        .min(u32::from(MAX_CODE_LENGTH))
+        .min(u32::from(huffman::MAX_CODE_LENGTH))
         .max(min_bits)
-        .clamp(5, u32::from(MAX_CODE_LENGTH)) as u8;
+        .clamp(5, u32::from(huffman::MAX_CODE_LENGTH)) as u8;
 
     // 木を構築する (深度上限を満たすよう長さ制限再均衡を行う)
     let Some(encoding) = build_huffman_table(&counts, table_log) else {
@@ -2151,7 +2122,10 @@ fn literals_header_size(regenerated: usize) -> usize {
 /// 圧縮できない状況 (シンボルが 1 種類だけ等) では `None` を返す。
 pub fn build_fse_weight_description(weights: &[u8]) -> Option<Vec<u8>> {
     // 重みの個数は 256 以下、各重みは 0..=11 である (最後の 1 個は推定する)
-    if weights.is_empty() || weights.len() > 256 || weights.iter().any(|&weight| weight > 11) {
+    if weights.is_empty()
+        || weights.len() > 256
+        || weights.iter().any(|&weight| weight > huffman::MAX_WEIGHT)
+    {
         return None;
     }
     let explicit = &weights[..weights.len() - 1];
@@ -2189,7 +2163,8 @@ pub fn build_fse_weight_description(weights: &[u8]) -> Option<Vec<u8>> {
     // 先頭のヘッダバイトに書く (RFC 8878 Section 4.2.1.1:
     // headerByte < 128 は FSE 圧縮された重み列で、値はその長さ)
     let decode_table = fse::build_decode_table(&normalized, table_log).ok()?;
-    let encode_table = fse::FseEncodeTable::from_decode_table(&decode_table, 11);
+    let encode_table =
+        fse::FseEncodeTable::from_decode_table(&decode_table, usize::from(huffman::MAX_WEIGHT));
     let mut stream = fse::encode_two_state_symbols(&encode_table, explicit).ok()?;
     let body_size = description.len() + stream.len();
     if body_size >= 128 {
@@ -2829,6 +2804,57 @@ fn write_sequences_section(scratch: &mut EncoderScratch, out: &mut Vec<u8>) -> b
     write_sequences_from_codes(scratch, &ll_counts, &of_counts, &ml_counts, out)
 }
 
+/// シーケンスセクションのビット列を書き出す小さなライター。
+///
+/// `out` の末尾に 8 バイト単位で書き込み、完成したバイト数だけ `pos` を進める。
+/// 呼び出し側は `out.len() - pos >= 8` を保証すること。
+struct SequenceBitWriter<'a> {
+    out: &'a mut [u8],
+    pos: usize,
+    buffer: u64,
+    buffered: u32,
+}
+
+impl<'a> SequenceBitWriter<'a> {
+    fn new(out: &'a mut [u8]) -> Self {
+        Self {
+            out,
+            pos: 0,
+            buffer: 0,
+            buffered: 0,
+        }
+    }
+
+    /// `value` の下位 `nb` ビットを LSB から順に追加する。
+    #[inline(always)]
+    fn push(&mut self, value: u64, nb: u32) {
+        debug_assert!(
+            self.pos + 8 <= self.out.len(),
+            "write buffer must keep eight bytes"
+        );
+        self.buffer |= value << self.buffered;
+        let total = self.buffered + nb;
+        self.out[self.pos..self.pos + 8].copy_from_slice(&self.buffer.to_le_bytes());
+        let bytes = (total >> 3) as usize;
+        self.pos += bytes;
+        self.buffer >>= bytes << 3;
+        self.buffered = total & 7;
+    }
+
+    /// 終端 1 ビットを追加し、書き出したバイト数を返す。
+    fn finish(&mut self) -> usize {
+        self.buffer |= 1u64 << self.buffered;
+        let final_bytes = (self.buffered as usize / 8) + 1;
+        debug_assert!(
+            self.pos + final_bytes <= self.out.len(),
+            "write buffer must keep the final bytes"
+        );
+        self.out[self.pos..self.pos + final_bytes]
+            .copy_from_slice(&self.buffer.to_le_bytes()[..final_bytes]);
+        self.pos + final_bytes
+    }
+}
+
 /// シーケンスコード列から、テーブル記述とビットストリームを書き出す。
 ///
 /// FSE テーブルのモード (RLE / Predefined / FSE_Compressed / Repeat) を
@@ -2931,73 +2957,56 @@ fn write_sequences_from_codes(
     let base = out.len();
     let max_bytes = count * 12 + 32;
     out.resize(base + max_bytes, 0);
-    let mut wbuf = &mut out[base..base + max_bytes];
-    let mut buffer = 0u64;
-    let mut buffered = 0u32;
-    // 呼び出し側は wbuf に 8 バイト以上の余白が残っていることを保証する。
-    // max_bytes の見積もりにより常に余白が残る。
-    macro_rules! push_raw {
-        ($val:expr, $nb:expr) => {{
-            // `value` の下位 `nb` ビットを LSB から順に追加する。
-            // 完成した 8 バイトは 1 回のコピーで書き出し、
-            // バイト単位で `Vec` を伸ばすより速くする。
-            debug_assert!(wbuf.len() >= 8, "write buffer must keep eight bytes");
-            buffer |= ($val) << buffered;
-            let total = buffered + ($nb);
-            wbuf[..8].copy_from_slice(&buffer.to_le_bytes());
-            let bytes = (total >> 3) as usize;
-            wbuf = &mut wbuf[bytes..];
-            buffer >>= bytes << 3;
-            buffered = total & 7;
-        }};
-    }
-    // デコード順のフィールドを逆順に書き出す。
-    // 連続するフィールドは 1 回の push にまとめ、呼び出し回数を減らす。
-    if last_extra_bits <= 56 {
-        push_raw!(last_extras, last_extra_bits);
-    } else {
-        push_raw!(last_extras & ((1u64 << 56) - 1), 56);
-        push_raw!(last_extras >> 56, last_extra_bits - 56);
-    }
-    for code in rest.iter().rev() {
-        // state 更新 (デコード順は LL → ML → OF)。
-        // 直後の追加ビットと合わせて 56 ビット以内なら 1 回で書く。
-        let (of_bits, of_nb) = of_walk.step(code.of);
-        let (ml_bits, ml_nb) = ml_walk.step(code.ml);
-        let (ll_bits, ll_nb) = ll_walk.step(code.ll);
-        let state_value = u64::from(of_bits)
-            | (u64::from(ml_bits) << of_nb)
-            | (u64::from(ll_bits) << (of_nb + ml_nb));
-        let state_nb = of_nb + ml_nb + ll_nb;
-        // 追加ビット (デコード順は offset → ML → LL)
-        let extra_nb = u32::from(code.extra_bits);
-        let total_nb = state_nb + extra_nb;
-        if total_nb <= 56 {
-            push_raw!(state_value | (code.extras << state_nb), total_nb);
+    let wbuf = &mut out[base..base + max_bytes];
+    let written = {
+        let mut writer = SequenceBitWriter::new(wbuf);
+        // デコード順のフィールドを逆順に書き出す。
+        // 連続するフィールドは 1 回の push にまとめ、呼び出し回数を減らす。
+        if last_extra_bits <= 56 {
+            writer.push(last_extras, last_extra_bits);
         } else {
-            // 全体が 56 ビットを超えたら state と追加ビットを分ける。
-            // 追加ビットだけでも最大 63 ビットあるため、下位から順に書く。
-            push_raw!(state_value, state_nb);
-            let low = extra_nb.min(56);
-            push_raw!(code.extras & ((1u64 << low) - 1), low);
-            push_raw!(code.extras >> low, extra_nb - low);
+            writer.push(last_extras & ((1u64 << 56) - 1), 56);
+            writer.push(last_extras >> 56, last_extra_bits - 56);
         }
-    }
-    // 初期 state (デコード順は LL → OF → ML)
-    let ml_nb = u32::from(ml_walk.template.accuracy_log);
-    let of_nb = u32::from(of_walk.template.accuracy_log);
-    let ll_nb = u32::from(ll_walk.template.accuracy_log);
-    let ml_raw = ml_walk.state - (1u32 << ml_nb);
-    let of_raw = of_walk.state - (1u32 << of_nb);
-    let ll_raw = ll_walk.state - (1u32 << ll_nb);
-    push_raw!(
-        u64::from(ml_raw) | (u64::from(of_raw) << ml_nb) | (u64::from(ll_raw) << (ml_nb + of_nb)),
-        ml_nb + of_nb + ll_nb
-    );
-    buffer |= 1u64 << buffered;
-    let final_bytes = (buffered as usize / 8) + 1;
-    wbuf[..final_bytes].copy_from_slice(&buffer.to_le_bytes()[..final_bytes]);
-    let written = max_bytes - wbuf.len() + final_bytes;
+        for code in rest.iter().rev() {
+            // state 更新 (デコード順は LL → ML → OF)。
+            // 直後の追加ビットと合わせて 56 ビット以内なら 1 回で書く。
+            let (of_bits, of_nb) = of_walk.step(code.of);
+            let (ml_bits, ml_nb) = ml_walk.step(code.ml);
+            let (ll_bits, ll_nb) = ll_walk.step(code.ll);
+            let state_value = u64::from(of_bits)
+                | (u64::from(ml_bits) << of_nb)
+                | (u64::from(ll_bits) << (of_nb + ml_nb));
+            let state_nb = of_nb + ml_nb + ll_nb;
+            // 追加ビット (デコード順は offset → ML → LL)
+            let extra_nb = u32::from(code.extra_bits);
+            let total_nb = state_nb + extra_nb;
+            if total_nb <= 56 {
+                writer.push(state_value | (code.extras << state_nb), total_nb);
+            } else {
+                // 全体が 56 ビットを超えたら state と追加ビットを分ける。
+                // 追加ビットだけでも最大 63 ビットあるため、下位から順に書く。
+                writer.push(state_value, state_nb);
+                let low = extra_nb.min(56);
+                writer.push(code.extras & ((1u64 << low) - 1), low);
+                writer.push(code.extras >> low, extra_nb - low);
+            }
+        }
+        // 初期 state (デコード順は LL → OF → ML)
+        let ml_nb = u32::from(ml_walk.template.accuracy_log);
+        let of_nb = u32::from(of_walk.template.accuracy_log);
+        let ll_nb = u32::from(ll_walk.template.accuracy_log);
+        let ml_raw = ml_walk.state - (1u32 << ml_nb);
+        let of_raw = of_walk.state - (1u32 << of_nb);
+        let ll_raw = ll_walk.state - (1u32 << ll_nb);
+        writer.push(
+            u64::from(ml_raw)
+                | (u64::from(of_raw) << ml_nb)
+                | (u64::from(ll_raw) << (ml_nb + of_nb)),
+            ml_nb + of_nb + ll_nb,
+        );
+        writer.finish()
+    };
     out.truncate(base + written);
     true
 }

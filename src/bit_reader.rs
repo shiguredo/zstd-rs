@@ -296,7 +296,11 @@ impl<'a> ForwardBitReader<'a> {
     /// 読み出した最初のビットが最下位ビットになる。
     /// データ末尾を超えた部分は 0 ビットとして返す
     /// (C 実装がバッファをゼロで埋める動作と整合させるため)。
+    ///
+    /// `count` は 64 以下でなければならない。64 を超える場合は
+    /// debug ビルドで panic する。
     pub fn peek_bits(&self, count: u32) -> u64 {
+        debug_assert!(count <= 64, "at most 64 bits can be peeked");
         let mut value: u64 = 0;
         for i in 0..count {
             let bit_index = self.total_bits + u64::from(i);

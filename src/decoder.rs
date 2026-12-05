@@ -23,6 +23,18 @@
 //!   に渡す。フレームの Dictionary_ID が 0 以外なのに辞書が無い、
 //!   または ID が一致しない場合はエラーになる
 //!
+//! ## RFC 8878 との差異
+//!
+//! 参照実装 v1.6.0 との相互運用を優先するため、次の点で RFC 8878 の
+//! 文言と異なる。
+//!
+//! - 展開量が `Window_Size` に達した時点で辞書を無効にする
+//!   (RFC は `Window_Size` 以下の間は参照可能とする)
+//! - `Window_Size` と同じ距離のオフセットを許可する
+//!   (RFC は `Window_Size` より小さいことを求める)
+//! - 8 バイト未満の生の内容辞書を受け入れる
+//!   (RFC は 8 バイト以上を求める)
+//!
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
@@ -31,6 +43,10 @@ use crate::dictionary::Dictionary;
 use crate::error::Error;
 use crate::fse::{self, FseTable};
 use crate::huffman::{self, HuffmanTable};
+use crate::spec::{
+    BLOCK_MAX_SIZE, LITERALS_LENGTH_BASE, LITERALS_LENGTH_EXTRA_BITS, MATCH_LENGTH_BASE,
+    MATCH_LENGTH_EXTRA_BITS, MAX_LITERALS_LENGTH_CODE, MAX_MATCH_LENGTH_CODE, MAX_OFFSET_CODE,
+};
 use crate::xxhash;
 
 /// Zstandard フレームのマジックナンバー (RFC 8878 Section 3.1.1)。
@@ -38,8 +54,6 @@ const FRAME_MAGIC: u32 = 0xFD2F_B528;
 /// skippable フレームのマジックナンバー範囲 (RFC 8878 Section 3.1.2)。
 const SKIPPABLE_MAGIC_MIN: u32 = 0x184D_2A50;
 const SKIPPABLE_MAGIC_MAX: u32 = 0x184D_2A5F;
-/// ブロックの最大サイズ (RFC 8878 Section 3.1.1.2.4)。
-const BLOCK_MAX_SIZE: usize = 128 * 1024;
 /// 出力バッファをまとめて確保する単位。
 ///
 /// ブロックごとに細かく再確保すると、WebAssembly の線形メモリが
@@ -74,46 +88,6 @@ pub const RECOMMENDED_MAX_WINDOW_SIZE: u64 = 8 * 1024 * 1024;
 /// 4 ストリーム形式を使える最小のリテラル数
 /// (RFC 8878 Section 3.1.1.3.1.6、Errata 7297 の訂正)。
 const MIN_LITERALS_FOR_4_STREAMS: usize = 6;
-
-/// リテラル長コードのベース値 (RFC 8878 Section 3.1.1.3.2.1.1 Table 16)。
-const LITERALS_LENGTH_BASE: [u32; 36] = [
-    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, //
-    16, 18, 20, 22, 24, 28, 32, 40, 48, 64, 128, 256, 512, 1024, 2048, 4096, //
-    8192, 16384, 32768, 65536,
-];
-
-/// リテラル長コードの追加ビット数 (RFC 8878 Section 3.1.1.3.2.1.1 Table 16)。
-const LITERALS_LENGTH_EXTRA_BITS: [u8; 36] = [
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, //
-    1, 1, 1, 1, 2, 2, 3, 3, 4, 6, 7, 8, 9, 10, 11, 12, //
-    13, 14, 15, 16,
-];
-
-/// 一致長コードのベース値 (RFC 8878 Section 3.1.1.3.2.1.1 Table 17)。
-const MATCH_LENGTH_BASE: [u32; 53] = [
-    3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, //
-    19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, //
-    35, 37, 39, 41, 43, 47, 51, 59, 67, 83, 99, 131, 259, 515, 1027, 2051, //
-    4099, 8195, 16387, 32771, 65539,
-];
-
-/// 一致長コードの追加ビット数 (RFC 8878 Section 3.1.1.3.2.1.1 Table 17)。
-const MATCH_LENGTH_EXTRA_BITS: [u8; 53] = [
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, //
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, //
-    1, 1, 1, 1, 2, 2, 3, 3, 4, 4, 5, 7, 8, 9, 10, 11, //
-    12, 13, 14, 15, 16,
-];
-
-/// リテラル長コードの最大値。
-const MAX_LITERALS_LENGTH_CODE: usize = 35;
-/// 一致長コードの最大値。
-const MAX_MATCH_LENGTH_CODE: usize = 52;
-/// オフセットコードの最大値。
-///
-/// RFC 8878 Section 3.1.1.3.2.1.1 は参照デコーダが 31 まで対応すると
-/// 明記しており、これに合わせる (ウィンドウ上限 2^31 をカバーできる)。
-const MAX_OFFSET_CODE: usize = 31;
 
 /// シーケンス種別ごとの FSE テーブル仕様。
 struct SequenceTableSpec {
@@ -210,6 +184,7 @@ impl SequenceCompressionMode {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
 enum LiteralsSource {
     BlockSlice(usize, usize),
     Scratch(usize),
@@ -264,7 +239,7 @@ const EMPTY_SEQ_ENTRY: SeqEntry = SeqEntry {
     nb_bits: 0,
 };
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 /// シーケンス表の種類。シンボルから基底値と追加ビット数を引く表が異なる。
 enum SeqKind {
     LiteralsLength,
@@ -939,7 +914,10 @@ impl Decoder {
                     if logical_len - start + block_size > max_output_size {
                         return Err(Error::OutputTooLarge);
                     }
-                    let next_len = logical_len + block_size;
+                    let next_len = logical_len
+                        .checked_add(block_size)
+                        .filter(|&n| n <= isize::MAX as usize)
+                        .ok_or(Error::OutputTooLarge)?;
                     if output.len() < next_len {
                         output.resize(next_len, 0);
                     }
@@ -957,7 +935,10 @@ impl Decoder {
                     if logical_len - start + block_size > max_output_size {
                         return Err(Error::OutputTooLarge);
                     }
-                    let next_len = logical_len + block_size;
+                    let next_len = logical_len
+                        .checked_add(block_size)
+                        .filter(|&n| n <= isize::MAX as usize)
+                        .ok_or(Error::OutputTooLarge)?;
                     if output.len() < next_len {
                         output.resize(next_len, 0);
                     }
@@ -1048,6 +1029,10 @@ fn skip_frame(input: &[u8]) -> Result<usize, Error> {
 /// 入力が空の場合は [`Error::EmptyInput`] を返す。
 ///
 /// メモリ使用量を厳密に管理したい場合は [`Decoder::decompress`] を使うこと。
+/// この関数は追記バイト数の上限に `usize::MAX` を渡すため、入力が信頼できない
+/// 場合は展開後のサイズが大きくなり得る。また、`Frame_Content_Size` を持つ
+/// フレームでは、宣言されたサイズに基づいて先頭で最大 64 MiB 程度を一括確保する
+/// ことがある。
 ///
 /// # Examples
 ///
@@ -1075,6 +1060,13 @@ pub fn decode(input: &[u8]) -> Result<Vec<u8>, Error> {
 ///
 /// `dictionary` は生の内容辞書でも、`zstd --train` の整形済み辞書でもよい。
 /// 空の入力は [`decode`] と同じくエラーになる。
+///
+/// メモリ使用量を厳密に管理したい場合は
+/// [`Decoder::decompress_using_dictionary`] を使うこと。この関数は
+/// 追記バイト数の上限に `usize::MAX` を渡すため、入力が信頼できない場合は
+/// 展開後のサイズが大きくなり得る。また、`Frame_Content_Size` を持つフレーム
+/// では、宣言されたサイズに基づいて先頭で最大 64 MiB 程度を一括確保する
+/// ことがある。
 ///
 /// # Examples
 ///

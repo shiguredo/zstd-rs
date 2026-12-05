@@ -13,16 +13,10 @@ use alloc::vec::Vec;
 use crate::error::Error;
 use crate::fse::{self, FseTable};
 use crate::huffman::{self, HuffmanTable};
+use crate::spec::{MAX_LITERALS_LENGTH_CODE, MAX_MATCH_LENGTH_CODE, MAX_OFFSET_CODE};
 
 /// 整形済み辞書のマジックナンバー (RFC 8878 Section 5)。
 const DICTIONARY_MAGIC: u32 = 0xEC30_A437;
-
-/// リテラル長コードの最大値 (RFC 8878 Section 3.1.1.3.2.1.1)。
-const MAX_LITERALS_LENGTH_CODE: usize = 35;
-/// 一致長コードの最大値。
-const MAX_MATCH_LENGTH_CODE: usize = 52;
-/// オフセットコードの最大値。参照デコーダが対応する上限に合わせる。
-const MAX_OFFSET_CODE: usize = 31;
 
 /// フレームの初期状態に使う辞書。
 ///
@@ -51,6 +45,8 @@ impl Dictionary {
     ///
     /// 8 バイト未満、またはマジックナンバーが一致しない列は生の内容辞書として
     /// 全体を内容にする (v1.6.0 の `ZSTD_decompress_insertDictionary`)。
+    /// RFC 8878 Section 5 は生の内容辞書を 8 バイト以上とするが、本実装は
+    /// v1.6.0 と同じく 8 バイト未満も受け入れる。
     /// 整形済み辞書の表やリピートオフセットが壊れている場合は
     /// [`Error::BadDictionary`] を返す。
     pub fn parse(data: &[u8]) -> Result<Self, Error> {

@@ -92,7 +92,8 @@ impl FseTable {
 /// 正規化された確率分布から FSE 復号テーブルを構築する。
 ///
 /// `probabilities` はシンボル 0 から順の確率 (0 または 1..=table_size、
-/// -1 は「1 未満」を表す特殊値)。
+/// -1 は「1 未満」を表す特殊値)。シンボルは `u8` で表すため、
+/// `probabilities.len()` は 256 以下でなければならない。
 ///
 /// アルゴリズム:
 /// 1. 確率 -1 のシンボルをテーブル末尾から順に 1 マスずつ割り当てる
@@ -103,6 +104,12 @@ impl FseTable {
 /// (RFC 8878 Section 4.1.1 の手順に忠実)
 pub fn build_decode_table(probabilities: &[i16], accuracy_log: u8) -> Result<FseTable, Error> {
     if !(MIN_ACCURACY_LOG..=MAX_ACCURACY_LOG).contains(&accuracy_log) {
+        return Err(Error::BadFseTable);
+    }
+    // FSE のシンボルは u8 で表すため、256 種類を超える分布は扱えない。
+    // ここで拒否しないと、後段の `symbol as u8` でシンボル番号が
+    // 切り詰められ、重複したシンボルを持つ表が無言で作られる。
+    if probabilities.len() > 256 {
         return Err(Error::BadFseTable);
     }
     let table_size = 1usize << accuracy_log;
@@ -218,11 +225,12 @@ pub fn normalize_counts(
     if total == 0 {
         return Err(Error::BadFseTable);
     }
+    let symbol_count = max_symbol.checked_add(1).ok_or(Error::BadFseTable)?;
 
-    let mut normalized: Vec<i16> = vec![0; max_symbol + 1];
+    let mut normalized: Vec<i16> = vec![0; symbol_count];
     let mut present: Vec<usize> = Vec::new();
     let mut distributed: u32 = 0;
-    for (symbol, &count) in counts.iter().enumerate().take(max_symbol + 1) {
+    for (symbol, &count) in counts.iter().enumerate().take(symbol_count) {
         if count == 0 {
             continue;
         }
@@ -561,7 +569,10 @@ pub(crate) fn parse_normalized_counts_into(
     let mut nb_bits: u32 = log_bits + 1;
     // 直前の確率が 0 だったか (連続ゼロのリピートフラグ読みに影響)
     let mut previous_zero = false;
-    let limit = (max_symbol + 1).min(out.len());
+    let limit = max_symbol
+        .checked_add(1)
+        .ok_or(Error::BadFseTable)?
+        .min(out.len());
     let mut len = 0usize;
 
     loop {
@@ -736,7 +747,8 @@ pub struct FseEncodeTable {
 impl FseEncodeTable {
     /// 復号テーブルからエンコードテーブルを組み立てる。
     pub fn from_decode_table(table: &FseTable, max_symbol: usize) -> Self {
-        let mut transitions: Vec<Vec<(usize, u8, u32)>> = vec![Vec::new(); max_symbol + 1];
+        let mut transitions: Vec<Vec<(usize, u8, u32)>> =
+            vec![Vec::new(); max_symbol.saturating_add(1)];
         for (state, entry) in table.entries.iter().enumerate() {
             let symbol = usize::from(entry.symbol);
             if symbol < transitions.len() {
@@ -752,8 +764,11 @@ impl FseEncodeTable {
 
     /// シンボルを担当しうる state のうち最小のものを返す
     /// (最終シーケンスの初期 state 選択用)。
+    ///
+    /// `symbol` が `max_symbol` を超える場合は `None` を返す。
     pub fn first_state(&self, symbol: u8) -> Option<usize> {
-        self.transitions[usize::from(symbol)]
+        self.transitions
+            .get(usize::from(symbol))?
             .first()
             .map(|&(state, _, _)| state)
     }
@@ -792,10 +807,11 @@ impl FseEncodeTable {
     /// 遷移先 `next_state` を作るために書くべきビット列を逆算する。
     ///
     /// 戻り値は (書くビット値, ビット数, 遷移元 state)。
-    /// `next_state` を含む範囲のエントリが存在しない場合は `None`
+    /// `symbol` が `max_symbol` を超える場合、または `next_state` を含む
+    /// 範囲のエントリが存在しない場合は `None`
     /// (シンボルと next_state の組み合わせが矛盾している = 呼び出しバグ)。
     pub fn encode_transition(&self, symbol: u8, next_state: usize) -> Option<(u32, u8, usize)> {
-        let entries = &self.transitions[usize::from(symbol)];
+        let entries = self.transitions.get(usize::from(symbol))?;
         for &(state, nb_bits, baseline) in entries {
             let range = 1u32 << nb_bits;
             if (next_state as u32) >= baseline && (next_state as u32) < baseline + range {

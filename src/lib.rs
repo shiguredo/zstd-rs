@@ -4,6 +4,8 @@
 //!
 //! 性能より軽量さと堅牢性を優先した実装である。
 //! エラー型は `core::error::Error` を実装する。
+//! RFC 8878 の節番号は本実装時点のものを指す。RFC は将来改訂される
+//! 可能性があるため、仕様に追随するときは節番号を確認すること。
 //! 現時点の対応範囲は以下のとおり。
 //!
 //! - 復号: Zstandard フレーム / skippable フレーム / 辞書
@@ -28,6 +30,8 @@
 #![forbid(unsafe_code)]
 
 extern crate alloc;
+
+mod spec;
 
 pub mod bit_reader;
 pub mod decoder;

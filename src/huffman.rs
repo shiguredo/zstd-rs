@@ -668,7 +668,8 @@ impl HuffmanTable {
     /// 後方読みビットストリームから `count` 個のシンボルを復号して `out` に追記する。
     ///
     /// ストリームが正確に消費されない場合はエラーを返す
-    /// (RFC 8878 Section 4.2.2)。
+    /// (RFC 8878 Section 4.2.2)。`start + count` が `usize` を超える場合は
+    /// [`Error::OutputTooLarge`] を返す。
     pub fn decode_stream(
         &self,
         reader: &mut BackwardBitReader<'_>,
@@ -676,7 +677,8 @@ impl HuffmanTable {
         out: &mut Vec<u8>,
     ) -> Result<(), Error> {
         let start = out.len();
-        out.resize(start + count, 0);
+        let end = start.checked_add(count).ok_or(Error::OutputTooLarge)?;
+        out.resize(end, 0);
         self.decode_stream_into(reader, &mut out[start..])
     }
 }
