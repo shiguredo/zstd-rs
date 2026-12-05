@@ -17,7 +17,7 @@ const STANDALONE_PHASES = ["common-frame", "file-compression", "aggregate-decomp
 const PHASE_LABELS: Record<string, string> = {
   "aggregate-decompression": "集約復号後",
   "common-frame": "共通フレーム作成直後",
-  "file-compression": "6 ファイル圧縮後",
+  "file-compression": "コーパス圧縮後",
 };
 
 /// メモリサイズを表示する。1 MiB 未満の差も読めるようにバイト数も出す。
@@ -36,7 +36,7 @@ function reportMemoryPhases(result: AdapterMemoryResult): void {
 
 /// 段階ごとのメモリ観測が揃っていることを確認する。
 function assertMemoryPhases(result: AdapterMemoryResult): void {
-  // 共通フレーム作成直後・6 ファイル圧縮後・集約復号後の 3 点をこの順で記録する
+  // 共通フレーム作成直後・コーパス圧縮後・集約復号後の 3 点をこの順で記録する
   expect(
     result.memoryPhases.map((sample) => sample.phase),
     "メモリ観測の段階が想定と違う",
@@ -80,7 +80,7 @@ function reportFirstDecompression(result: FirstDecompressionMemoryResult): void 
 /// 初手復号の入力・出力とメモリの整合性を確認する。
 function assertFirstDecompression(result: FirstDecompressionMemoryResult): void {
   // 圧縮を挟まずに集約フレームを復号し、元のコーパスと完全に一致することを確認する。
-  // 一致判定は復号結果と 6 ファイル連結結果の全バイト比較で行っている。
+  // 一致判定は復号結果とコーパス連結結果の全バイト比較で行っている。
   expect(result.outputsMatch, "初手復号の出力が元のコーパスと一致しない").toBe(true);
 
   // 集約フレームは圧縮済みなので、復号結果は入力より大きくなる

@@ -108,8 +108,11 @@ type BenchmarkGlobal = typeof globalThis & {
 };
 
 /// 計測結果が揃っていることを確認する。
-function assertResult(result: BenchmarkResult): void {
-  expect(result.files, "コーパスのファイル数が 6 ではない").toHaveLength(6);
+function assertResult(result: BenchmarkResult, expectedFiles: string[]): void {
+  expect(
+    result.files.map((file) => file.file),
+    "コーパスのファイル一覧がマニフェストと違う",
+  ).toEqual(expectedFiles);
   expect(result.wasmMemoryBytes, "wasm メモリサイズが 0").toBeGreaterThan(0);
   expect(result.wasmMemoryBytes, "wasm メモリサイズが不正").toBeLessThan(4 * 1024 * 1024 * 1024);
   expect(result.emscriptenMemoryBytes, "Emscripten の wasm メモリサイズが 0").toBeGreaterThan(0);
@@ -138,7 +141,7 @@ function assertResult(result: BenchmarkResult): void {
 
 /// 共有ページの段階ごとのメモリ観測が揃っていることを確認する。
 function assertMemoryPhases(result: BenchmarkResult): void {
-  // 最初の観測は集約処理の直前、すなわち 6 ファイルの計測が終わった直後である
+  // 最初の観測は集約処理の直前、すなわちコーパス全ファイルの計測が終わった直後である
   expect(result.memoryPhases[0]?.phase, "最初のメモリ観測がファイル計測後ではない").toBe(
     FILES_PHASE,
   );
@@ -171,6 +174,19 @@ function assertMemoryPhases(result: BenchmarkResult): void {
     result.wasmMemoryBytes,
     "最終的な wasm メモリサイズが最後の観測より小さい",
   ).toBeGreaterThanOrEqual(previousBytes);
+}
+
+/// 計測結果をテストログに日本語で出す。
+function reportResult(result: BenchmarkResult): void {
+  console.log(formatTable(result));
+  reportMemoryPhases(result);
+  console.log(`wasm メモリ (Emscripten): ${formatMemory(result.emscriptenMemoryBytes)}`);
+  console.log(
+    `wasm バイナリ (zstd-rs+ruzstd): ${(result.wasmBinaryBytes.zstdRs / 1024).toFixed(1)} KiB`,
+  );
+  console.log(
+    `wasm バイナリ (Emscripten): ${(result.wasmBinaryBytes.emscripten / 1024).toFixed(1)} KiB`,
+  );
 }
 
 /// 集計値の比較を日本語でログに出す。
@@ -211,6 +227,18 @@ test("compares zstd-rs with emscripten zstd", async ({ page }) => {
     return typeof scope.runZstdBenchmark === "function";
   });
 
+  const corpusFiles = await page.evaluate<string[]>(async () => {
+    const response = await fetch("/corpus/files.json");
+    if (!response.ok) {
+      throw new Error(`failed to load corpus manifest: HTTP ${response.status}`);
+    }
+    const manifest: unknown = await response.json();
+    if (!Array.isArray(manifest)) {
+      throw new TypeError("invalid corpus manifest");
+    }
+    return manifest.filter((name): name is string => typeof name === "string");
+  });
+
   const result = await page.evaluate<BenchmarkResult>(() => {
     const scope = globalThis as BenchmarkGlobal;
     const benchmark = scope.runZstdBenchmark;
@@ -220,18 +248,9 @@ test("compares zstd-rs with emscripten zstd", async ({ page }) => {
     return benchmark();
   });
 
-  // 計測結果をテストログに日本語で出す
-  console.log(formatTable(result));
-  reportMemoryPhases(result);
-  console.log(`wasm メモリ (Emscripten): ${formatMemory(result.emscriptenMemoryBytes)}`);
-  console.log(
-    `wasm バイナリ (zstd-rs+ruzstd): ${(result.wasmBinaryBytes.zstdRs / 1024).toFixed(1)} KiB`,
-  );
-  console.log(
-    `wasm バイナリ (Emscripten): ${(result.wasmBinaryBytes.emscripten / 1024).toFixed(1)} KiB`,
-  );
+  reportResult(result);
 
-  assertResult(result);
+  assertResult(result, corpusFiles);
   assertMemoryPhases(result);
 
   reportComparisons(result);

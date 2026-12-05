@@ -53,7 +53,7 @@ export interface AdapterMemoryResult {
   name: string;
   /// その実装だけを動かしたときの wasm メモリサイズ (バイト)
   wasmMemoryBytes: number;
-  /// 共通フレーム作成直後・6 ファイル圧縮後・集約復号後の wasm 線形メモリ
+  /// 共通フレーム作成直後・コーパス圧縮後・集約復号後の wasm 線形メモリ
   memoryPhases: MemoryPhaseSample[];
 }
 

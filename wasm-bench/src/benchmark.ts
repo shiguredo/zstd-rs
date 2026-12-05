@@ -24,10 +24,8 @@ import type {
   MemoryPhaseSample,
 } from "./types.ts";
 
-/// ブラウザで計測するコーパス。Silesia コーパスの 6 ファイルを使う。
-const CORPUS_FILES = ["dickens", "xml", "ooffice", "nci", "mozilla", "samba"] as const,
-  /// 本計測の前に実行するウォームアップ回数。
-  WARMUP_ITERATIONS = 2,
+/// 本計測の前に実行するウォームアップ回数。
+const WARMUP_ITERATIONS = 2,
   /// 中央値を取るための計測回数。
   MEASUREMENT_ITERATIONS = 10,
   /// 1 MiB のバイト数。
@@ -126,19 +124,41 @@ function median(values: number[]): number {
   return value;
 }
 
+/// コーパスのファイル名一覧を読み込む。
+///
+/// 一覧は `scripts/download-corpus.sh` が `public/corpus/files.json` に書く。
+/// 既定は 6 ファイル、`--extended` では Silesia の全 12 ファイルになる。
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
+async function loadCorpusNames(): Promise<string[]> {
+  const response = await fetch("/corpus/files.json");
+  if (!response.ok) {
+    throw new Error(`failed to load corpus manifest: HTTP ${response.status}`);
+  }
+  const names: unknown = await response.json();
+  if (!isStringArray(names)) {
+    throw new Error("invalid corpus manifest");
+  }
+  return names;
+}
+
 /// コーパスを読み込む。
 function loadCorpus(): Promise<CorpusFile[]> {
-  return Promise.all(
-    CORPUS_FILES.map(async (name) => {
-      const response = await fetch(`/corpus/${name}`);
-      if (!response.ok) {
-        throw new Error(`failed to load corpus file ${name}: HTTP ${response.status}`);
-      }
-      return {
-        data: new Uint8Array(await response.arrayBuffer()),
-        name,
-      };
-    }),
+  return loadCorpusNames().then((names) =>
+    Promise.all(
+      names.map(async (name) => {
+        const response = await fetch(`/corpus/${name}`);
+        if (!response.ok) {
+          throw new Error(`failed to load corpus file ${name}: HTTP ${response.status}`);
+        }
+        return {
+          data: new Uint8Array(await response.arrayBuffer()),
+          name,
+        };
+      }),
+    ),
   );
 }
 
@@ -476,7 +496,7 @@ async function executeBenchmark(): Promise<BenchmarkResult> {
 /// 独立ページで 1 実装だけを動かし、段階ごとの wasm メモリを記録する。
 ///
 /// 共通フレームは Emscripten レベル 1 が作るため、比較を始める前の
-/// メモリを記録し、6 ファイル圧縮後・集約復号後と区別できるようにする。
+/// メモリを記録し、コーパス圧縮後・集約復号後と区別できるようにする。
 function collectAdapterMemoryPhases(
   adapter: CompressionAdapter,
   corpus: CorpusFile[],

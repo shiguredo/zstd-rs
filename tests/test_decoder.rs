@@ -469,3 +469,186 @@ fn rejects_four_stream_literals_below_minimum() {
         "4 ストリームの最小リテラル数を下回る入力は拒否するはず"
     );
 }
+
+fn build_tiny_compressed_blocks_frame(num_blocks: usize) -> Vec<u8> {
+    let payload: [u8; 11] = [
+        0x20, b'a', b'b', b'c', b'd', 0x01, 0x54, 0x04, 0x00, 0x01, 0x01,
+    ];
+    let mut frame = Vec::with_capacity(6 + num_blocks * 14);
+    frame.extend_from_slice(&0xFD2F_B528u32.to_le_bytes());
+    frame.push(0x00);
+    frame.push(0x38);
+    for i in 0..num_blocks {
+        let is_last = u32::from(i + 1 == num_blocks);
+        let header = ((payload.len() as u32) << 3) | (2 << 1) | is_last;
+        frame.push((header & 0xFF) as u8);
+        frame.push(((header >> 8) & 0xFF) as u8);
+        frame.push(((header >> 16) & 0xFF) as u8);
+        frame.extend_from_slice(&payload);
+    }
+    frame
+}
+
+#[test]
+fn decodes_many_tiny_compressed_blocks_without_quadratic_zeroing() {
+    let num_blocks = 10_000;
+    let frame = build_tiny_compressed_blocks_frame(num_blocks);
+    let mut decoder = Decoder::new();
+    let mut output = Vec::new();
+    decoder
+        .decompress(&frame, &mut output, num_blocks * 8)
+        .expect("大量の小圧縮ブロックを復号できるはず");
+    assert_eq!(output.len(), num_blocks * 8);
+    assert_eq!(&output[..8], b"abcddddd");
+    assert_eq!(&output[output.len() - 8..], b"abcddddd");
+}
+
+#[test]
+fn clamps_reservation_to_small_max_output_size() {
+    let frame = build_tiny_compressed_blocks_frame(8);
+    let mut decoder = Decoder::new();
+    let mut output = Vec::new();
+    decoder
+        .decompress(&frame, &mut output, 64)
+        .expect("上限内の小ブロック列を復号できるはず");
+    assert_eq!(output.len(), 64);
+    assert!(
+        output.capacity() <= 256,
+        "小さい上限で 128 KiB を確保しないはず (capacity = {})",
+        output.capacity()
+    );
+}
+
+#[test]
+fn handles_two_byte_zero_sequence_count_without_underflow() {
+    let mut ok_frame = Vec::new();
+    ok_frame.extend_from_slice(&0xFD2F_B528u32.to_le_bytes());
+    ok_frame.push(0x00);
+    ok_frame.push(0x00);
+    let ok_payload: [u8; 7] = [0x20, b'a', b'b', b'c', b'd', 0x80, 0x00];
+    let ok_header = ((ok_payload.len() as u32) << 3) | (2 << 1) | 1;
+    ok_frame.extend_from_slice(&ok_header.to_le_bytes()[..3]);
+    ok_frame.extend_from_slice(&ok_payload);
+    assert_eq!(
+        decoder::decode(&ok_frame).expect("2 バイト表現の 0 シーケンスを復号できるはず"),
+        b"abcd"
+    );
+
+    let mut bad_frame = Vec::new();
+    bad_frame.extend_from_slice(&0xFD2F_B528u32.to_le_bytes());
+    bad_frame.push(0x00);
+    bad_frame.push(0x00);
+    let bad_payload: [u8; 10] = [0x20, b'a', b'b', b'c', b'd', 0x80, 0x00, 0x54, 0x00, 0x01];
+    let bad_header = ((bad_payload.len() as u32) << 3) | (2 << 1) | 1;
+    bad_frame.extend_from_slice(&bad_header.to_le_bytes()[..3]);
+    bad_frame.extend_from_slice(&bad_payload);
+    let mut decoder = Decoder::new();
+    let mut output = b"keep".to_vec();
+    assert_eq!(
+        decoder.decompress(&bad_frame, &mut output, usize::MAX),
+        Err(Error::BadSequencesSection)
+    );
+    assert_eq!(output, b"keep");
+}
+
+/// Frame_Content_Size が巨大でも、フレーム先頭の一括確保が上限を超えないことを確認する。
+///
+/// 宣言値をそのまま信じると、短い破損入力で過大なメモリを確保してしまう。
+/// ここでは 1 TiB を宣言したフレームを復号し、確保量が 64 MiB + 余白までに
+/// 抑えられること、およびエラーが通常の復号エラーとして返ることを確かめる。
+#[test]
+fn caps_one_shot_reservation_for_huge_content_size() {
+    let mut frame = Vec::new();
+    frame.extend_from_slice(&0xFD2F_B528u32.to_le_bytes());
+    // Frame_Content_Size 8 バイト、Single_Segment なし
+    frame.push(0xC0);
+    // windowLog = 31 (2 GiB)
+    frame.push(0xA8);
+    // Frame_Content_Size = 1 TiB
+    frame.extend_from_slice(&(1u64 << 40).to_le_bytes());
+    // ブロック列として解釈できるだけの余白 (raw ブロック、サイズ 0、最終でない)
+    frame.resize(14 + 200_000, 0);
+
+    let mut decoder = Decoder::new();
+    let mut output = Vec::new();
+    assert_eq!(
+        decoder.decompress(&frame, &mut output, usize::MAX),
+        Err(Error::UnexpectedEof),
+        "巨大な Frame_Content_Size でも通常のエラーになるはず"
+    );
+    // 一括確保の上限 (64 MiB) に、最後のブロック分の余白 (128 KiB + 32) を足した量
+    assert!(
+        (64 * 1024 * 1024 + 128 * 1024..=64 * 1024 * 1024 + 128 * 1024 + 64 * 1024)
+            .contains(&output.capacity()),
+        "一括確保の量が想定と違う (capacity = {})",
+        output.capacity()
+    );
+}
+
+/// Frame_Content_Size を超える Raw ブロックの後ろに圧縮ブロックが続いても
+/// アンダーフローせず、通常の復号エラーになることを確認する。
+///
+/// この入力は、Frame_Content_Size = 0 のフレームで Raw ブロックが 1 バイト
+/// 書き込んだ後に圧縮ブロックを置いたものである。ブロックループ先頭の
+/// ガードがないと、圧縮ブロックのシーケンス上限計算 (`target_len - out_pos`)
+/// がアンダーフローする。
+#[test]
+fn rejects_compressed_block_after_content_size_overflow() {
+    let mut frame = Vec::new();
+    frame.extend_from_slice(&0xFD2F_B528u32.to_le_bytes());
+    // Frame_Content_Size 4 バイト、Single_Segment なし
+    frame.push(0x80);
+    // windowLog = 17 (128 KiB)
+    frame.push(0x38);
+    // Frame_Content_Size = 0
+    frame.extend_from_slice(&0u32.to_le_bytes());
+    // Raw ブロック (サイズ 1、最終でない)
+    frame.extend_from_slice(&[0x08, 0x00, 0x00]);
+    frame.push(b'x');
+    // 圧縮ブロック (11 バイト、最終)。リテラル 4 バイト + シーケンス
+    let payload: [u8; 11] = [
+        0x20, b'a', b'b', b'c', b'd', 0x01, 0x54, 0x04, 0x00, 0x01, 0x01,
+    ];
+    let header = ((payload.len() as u32) << 3) | (2 << 1) | 1;
+    frame.extend_from_slice(&header.to_le_bytes()[..3]);
+    frame.extend_from_slice(&payload);
+
+    let mut decoder = Decoder::new();
+    let mut output = Vec::new();
+    assert_eq!(
+        decoder.decompress(&frame, &mut output, usize::MAX),
+        Err(Error::FrameContentSizeMismatch),
+        "Frame_Content_Size を超えるブロックはガードで拒否するはず"
+    );
+}
+
+/// Frame_Content_Size が小さい場合は、そのサイズにブロック余白を足した分だけ
+/// 確保することを確認する。
+#[test]
+fn caps_one_shot_reservation_to_small_content_size() {
+    let content_size: u32 = 64 * 1024;
+    let mut frame = Vec::new();
+    frame.extend_from_slice(&0xFD2F_B528u32.to_le_bytes());
+    // Frame_Content_Size 4 バイト、Single_Segment なし
+    frame.push(0x80);
+    // windowLog = 17 (128 KiB)
+    frame.push(0x38);
+    frame.extend_from_slice(&content_size.to_le_bytes());
+    // ブロック列として解釈できるだけの余白 (raw ブロック、サイズ 0、最終でない)
+    frame.resize(10 + 200_000, 0);
+
+    let mut decoder = Decoder::new();
+    let mut output = Vec::new();
+    assert_eq!(
+        decoder.decompress(&frame, &mut output, usize::MAX),
+        Err(Error::UnexpectedEof),
+        "ブロックが途中で終わる入力は通常のエラーになるはず"
+    );
+    // Frame_Content_Size + Block_Maximum_Size + 余白
+    let expected = content_size as usize + 128 * 1024;
+    assert!(
+        (expected..=expected + 64 * 1024).contains(&output.capacity()),
+        "一括確保の量が想定と違う (capacity = {})",
+        output.capacity()
+    );
+}

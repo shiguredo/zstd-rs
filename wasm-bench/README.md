@@ -28,7 +28,7 @@ Chromium 上で WebAssembly 版の Zstandard 実装を比較する。圧縮速�
 
 ## 入力データ
 
-[Silesia コーパス](https://sun.aei.polsl.pl/~sdeor/index.php?page=silesia) から次の 6 ファイルを使う。
+[Silesia コーパス](https://sun.aei.polsl.pl/~sdeor/index.php?page=silesia) から、既定では次の 6 ファイルを使う。
 [取得スクリプト](scripts/download-corpus.sh) は ZIP の SHA-256 を検証し、各ファイルを表のサイズに揃えて `public/corpus/` に配置する。
 
 | ファイル  | 使用範囲   | サイズ (バイト) |
@@ -40,6 +40,15 @@ Chromium 上で WebAssembly 版の Zstandard 実装を比較する。圧縮速�
 | `mozilla` | 先頭 8 MiB |       8,388,608 |
 | `samba`   | 先頭 8 MiB |       8,388,608 |
 | 合計      |            |      46,855,742 |
+
+既定の 6 ファイルは CI の計測と過去結果との比較に使う。Silesia の全 12 ファイルで確認する場合は、拡張コーパスを取得して計測する。
+
+```bash
+bash scripts/download-corpus.sh --extended
+vp exec playwright test
+```
+
+拡張コーパスでは nci / mozilla / samba も切り詰めず、mr / osdb / reymont / sao / webster / x-ray を追加する。対象ファイルの一覧は `public/corpus/files.json` に書かれ、計測側はこの一覧を読む。CI は既定の 6 ファイルを使う。
 
 ## 計測方法
 

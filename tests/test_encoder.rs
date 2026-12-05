@@ -358,3 +358,17 @@ fn rejects_invalid_huffman_parameters() {
         "範囲外の重みでは None になるはず"
     );
 }
+
+/// 深い Huffman 木が必要な偏った頻度分布でも、深さ制限の再均衡が動くことを確認する。
+#[test]
+fn round_trips_skewed_frequencies() {
+    let mut input = Vec::new();
+    let (mut a, mut b) = (1u64, 1u64);
+    for symbol in 0..20u8 {
+        input.extend(std::iter::repeat_n(symbol, a as usize));
+        let next = a + b;
+        a = b;
+        b = next;
+    }
+    assert_round_trip(&input);
+}

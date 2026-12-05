@@ -7,8 +7,10 @@
     "build:wasm": "bash scripts/build-wasm.sh",
     "check": "vp check",
     "corpus": "bash scripts/download-corpus.sh",
+    "corpus:extended": "bash scripts/download-corpus.sh --extended",
     "dev": "vp dev",
     "benchmark": "bash scripts/build-wasm.sh && vp exec playwright test",
+    "benchmark:extended": "bash scripts/download-corpus.sh --extended && bash scripts/build-wasm.sh && vp exec playwright test",
     "test:e2e": "vp exec playwright test"
   },
   "dependencies": {

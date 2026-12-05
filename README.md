@@ -15,9 +15,6 @@ Please read <https://github.com/shiguredo/oss> before use.
 
 利用前に <https://github.com/shiguredo/oss> をお読みください。
 
-> [!WARNING]
-> Zstandard の公式 C 実装を Emscripten で WebAssembly 化した [bokuweb/zstd-wasm](https://github.com/bokuweb/zstd-wasm) と比べ、zstd-rs はブラウザーで同じデータの圧縮と復号に 2 倍近い時間がかかります。
-
 ## zstd-rs について
 
 zstd-rs は WebAssembly での利用を前提とした [Zstandard (Zstd)](https://facebook.github.io/zstd/) ([RFC 8878](https://www.rfc-editor.org/rfc/rfc8878)) ライブラリです。
@@ -121,13 +118,24 @@ GitHub Actions のベンチマークでは、`ubuntu-26.04` イメージ (x86_64
 > [!NOTE]
 > 性能値は GitHub ホストのランナーで計測したもので、ランナーの CPU やイメージの更新によって変動します。参考程度に考えてください。
 
-| 項目                 | `shiguredo/zstd-rs` | `bokuweb/zstd-wasm` |
-| -------------------- | ------------------: | ------------------: |
-| 圧縮速度 (MiB/s)     |               133.9 |               219.0 |
-| 圧縮率 (出力 / 入力) |               0.336 |               0.365 |
-| 復号速度 (MiB/s)     |               271.6 |               520.2 |
+| 項目                     | `shiguredo/zstd-rs` | `bokuweb/zstd-wasm` |
+| ------------------------ | ------------------: | ------------------: |
+| 圧縮速度 (MiB/s)         |               201.7 |               212.9 |
+| 圧縮率 (出力 / 入力)     |               0.336 |               0.365 |
+| 復号速度 (MiB/s)         |               447.7 |               522.6 |
+| 集約復号後のメモリ (MiB) |              63.375 |             107.563 |
 
 計測方法とビルド条件は [ベンチマークガイド](https://github.com/shiguredo/zstd-rs/blob/develop/wasm-bench/README.md)、線形メモリを含む結果の詳細は [計測記録](https://github.com/shiguredo/zstd-rs/blob/develop/wasm-bench/MEASUREMENTS.md) を参照してください。
+
+## パフォーマンスコントリビューター
+
+zstd-rs は性能を優先していないライブラリですが、性能改善提案は受け付けています。
+
+[時雨堂 Discord](https://discord.gg/shiguredo) で改善提案を共有いただいた方々です。
+
+- @cp-20
+- @serinuntius
+- @conao3
 
 ## Zstandard ライセンス
 
