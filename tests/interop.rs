@@ -64,7 +64,7 @@ fn libzstd_decodes_frames_of_various_shapes() {
     mixed.extend_from_slice(&b"Lorem ipsum dolor sit amet. ".repeat(3000));
     assert_libzstd_round_trip(&mixed, "複数ブロックの混合データ");
 
-    // ウィンドウの上限 (2 MiB) を超える入力で、遠い位置の一致を扱えること
+    // ウィンドウの上限 (8 MiB) 未満の入力で、遠い位置の一致を扱えること
     let mut large = b"0123456789abcdef".repeat(200_000);
     large.extend_from_slice(&incompressible(600_000, 11));
     large.extend_from_slice(&b"0123456789abcdef".repeat(100_000));
@@ -173,6 +173,39 @@ fn zstd_rs_decodes_libzstd_frames_with_trained_dictionary() {
     println!(
         "zstd-rs で復号できることを確認 (libzstd の整形済み辞書 {} バイト)",
         dictionary.len()
+    );
+}
+
+#[test]
+fn zstd_rs_decodes_frames_with_non_default_dictionary_repeat_offsets() {
+    // 整形済み辞書のリピートオフセットを既定値 {1, 4, 8} 以外に変えても、
+    // libzstd がその辞書で圧縮したフレームを zstd-rs が復号できること。
+    let samples = dictionary_samples();
+    let mut dictionary = trained_dictionary(&samples);
+    let content_len = shiguredo_zstd::dictionary::Dictionary::parse(&dictionary)
+        .expect("整形済み辞書を読めるはず")
+        .content()
+        .len();
+    let repeat_start = dictionary.len() - content_len - 12;
+    for (index, value) in [2u32, 3, 4].into_iter().enumerate() {
+        let start = repeat_start + index * 4;
+        dictionary[start..start + 4].copy_from_slice(&value.to_le_bytes());
+    }
+
+    let mut data = Vec::new();
+    for sample in samples.iter().take(16) {
+        data.extend_from_slice(sample);
+    }
+    let mut compressor =
+        zstd::bulk::Compressor::with_dictionary(1, &dictionary).expect("圧縮器を用意できるはず");
+    let compressed = compressor
+        .compress(&data)
+        .expect("libzstd で圧縮できるはず");
+    let decoded = decoder::decode_using_dictionary(&compressed, &dictionary)
+        .expect("zstd-rs が非既定のリピートオフセットを持つ辞書で復号できるはず");
+    assert_eq!(
+        decoded, data,
+        "非既定のリピートオフセットを持つ辞書の復号結果が元データと一致しない"
     );
 }
 

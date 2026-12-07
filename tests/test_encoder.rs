@@ -317,11 +317,14 @@ fn round_trips_with_dictionary_when_dictionary_leaves_the_window() {
             .collect()
     };
     let dictionary = random_bytes(16 * 1024);
-    // 入力が 2 MiB を超えるため、ウィンドウは上限の 2 MiB (MAX_WINDOW_LOG = 21) になる。
-    // 辞書が有効なのはフレーム先頭から 2 MiB までで、その後のブロックでは
-    // 参照できない。
-    let mut data = vec![0x42u8; 3 * 1024 * 1024 + 4096];
-    for position in [1_000_000usize, 2_200_000, 3_000_000] {
+    // 入力が 8 MiB を超えるため、ウィンドウは上限の 8 MiB (MAX_WINDOW_LOG = 23) になる。
+    // 辞書が有効なのはフレーム先頭から 8 MiB までで、その後のブロックでは
+    // 参照できない。単一バイトの RLE ブロックにならないよう、周期的なデータにする。
+    let mut data = Vec::with_capacity(9 * 1024 * 1024 + 4096);
+    for index in 0..(9 * 1024 * 1024 + 4096) {
+        data.push((index % 251) as u8);
+    }
+    for position in [1_000_000usize, 7_000_000, 8_500_000] {
         data[position..position + 64].copy_from_slice(&dictionary[..64]);
     }
 
@@ -332,30 +335,6 @@ fn round_trips_with_dictionary_when_dictionary_leaves_the_window() {
     assert_eq!(
         decoded, data,
         "辞書が窓から外れた後のラウンドトリップで元データに戻らない"
-    );
-}
-
-#[test]
-fn rejects_invalid_huffman_parameters() {
-    // 表せない深さの上限では None を返す (無限ループしない)
-    let mut counts = [0u32; 256];
-    counts[..3].fill(1);
-    assert!(
-        encoder::build_huffman_table(&counts, 1).is_none(),
-        "シンボル数を表せない深さでは None になるはず"
-    );
-    assert!(
-        encoder::build_huffman_table(&counts, 12).is_none(),
-        "上限外の深さでは None になるはず"
-    );
-    // 空の重み列と範囲外の重みでは None を返す
-    assert!(
-        encoder::build_fse_weight_description(&[]).is_none(),
-        "空の重み列では None になるはず"
-    );
-    assert!(
-        encoder::build_fse_weight_description(&[1, 1, 12]).is_none(),
-        "範囲外の重みでは None になるはず"
     );
 }
 

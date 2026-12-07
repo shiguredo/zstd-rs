@@ -21,23 +21,50 @@ pub const MAX_ACCURACY_LOG: u8 = 9;
 #[derive(Debug, Clone, Copy)]
 pub struct FseEntry {
     /// この state が表すシンボル
-    pub symbol: u8,
+    pub(crate) symbol: u8,
     /// 次 state を得るために読むビット数
-    pub nb_bits: u8,
+    pub(crate) nb_bits: u8,
     /// 次 state の基底値 (読み出したビット値を加算する)
-    pub baseline: u32,
+    pub(crate) baseline: u32,
+}
+
+impl FseEntry {
+    /// この state が表すシンボルを返す。
+    pub fn symbol(&self) -> u8 {
+        self.symbol
+    }
+
+    /// 次 state を得るために読むビット数を返す。
+    pub fn nb_bits(&self) -> u8 {
+        self.nb_bits
+    }
+
+    /// 次 state の基底値を返す。
+    pub fn baseline(&self) -> u32 {
+        self.baseline
+    }
 }
 
 /// FSE 復号テーブル。
 #[derive(Debug, Clone)]
 pub struct FseTable {
     /// accuracy log (テーブルサイズは 2^accuracy_log)
-    pub accuracy_log: u8,
+    pub(crate) accuracy_log: u8,
     /// テーブル実体 (長さ 2^accuracy_log)
-    pub entries: Vec<FseEntry>,
+    pub(crate) entries: Vec<FseEntry>,
 }
 
 impl FseTable {
+    /// accuracy log (テーブルサイズは `2^accuracy_log`) を返す。
+    pub fn accuracy_log(&self) -> u8 {
+        self.accuracy_log
+    }
+
+    /// テーブル実体を返す。
+    pub fn entries(&self) -> &[FseEntry] {
+        &self.entries
+    }
+
     /// 単一シンボルのテーブル (RLE モード用) を作る。
     ///
     /// 全 state が同じシンボルを返し、state 更新は 0 ビット読みで自身に戻る。

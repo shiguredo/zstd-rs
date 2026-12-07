@@ -183,22 +183,25 @@ fn assert_table_matches(expected: &[(u8, u8, u32)], distribution: &[i16], accura
     let table =
         fse::build_decode_table(distribution, accuracy_log).expect("テーブルを構築できるはず");
     assert_eq!(
-        table.entries.len(),
+        table.entries().len(),
         expected.len(),
         "テーブルサイズが一致しない"
     );
     for (state, (symbol, nb_bits, baseline)) in expected.iter().enumerate() {
-        let entry = &table.entries[state];
+        let entry = &table.entries()[state];
         assert_eq!(
-            entry.symbol, *symbol,
+            entry.symbol(),
+            *symbol,
             "state {state} のシンボルが一致しない"
         );
         assert_eq!(
-            entry.nb_bits, *nb_bits,
+            entry.nb_bits(),
+            *nb_bits,
             "state {state} の nb_bits が一致しない"
         );
         assert_eq!(
-            entry.baseline, *baseline,
+            entry.baseline(),
+            *baseline,
             "state {state} の baseline が一致しない"
         );
     }
@@ -234,7 +237,7 @@ fn builds_predefined_offset_table() {
 fn builds_rle_table() {
     // RLE テーブルは単一シンボルを返し続ける
     let table = fse::FseTable::new_rle(7);
-    assert_eq!(table.entries.len(), 1);
+    assert_eq!(table.entries().len(), 1);
     assert_eq!(table.symbol(0), 7);
 }
 
