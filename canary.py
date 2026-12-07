@@ -1,7 +1,9 @@
 import argparse
 import re
 import subprocess
-from datetime import date
+
+# 正式リリースは Git Flow の release ブランチで行う。
+# このスクリプトは canary バージョンの更新だけを行う。
 
 
 # バージョンを揃えて同時にリリースする Cargo.toml
@@ -35,9 +37,6 @@ LOCKFILE_PATHS: list[str] = [
     "wasm-bench/wasm/Cargo.lock",
 ]
 
-# 正式リリースで更新する変更履歴
-CHANGES_PATH: str = "CHANGES.md"
-
 # バージョン更新のコミットに含めるファイル (lockfile は cargo update で更新される)
 COMMIT_PATHS: list[str] = [*CRATE_MANIFESTS, *LOCKFILE_PATHS]
 
@@ -70,24 +69,6 @@ def next_canary_version(version: str) -> str:
         return f"{plain_match.group(1)}.{int(plain_match.group(2)) + 1}.0-canary.0"
 
     raise ValueError(f"Invalid version format: {version}")
-
-
-# バージョン文字列を受け取り、正式リリースのバージョンを返す純粋関数。
-def release_version(version: str) -> str:
-    """canary バージョンから正式リリースのバージョンを返す。
-
-    >>> release_version("2026.1.0-canary.3")
-    '2026.1.0'
-    >>> release_version("2026.1.0")
-    Traceback (most recent call last):
-        ...
-    ValueError: Not a canary version: 2026.1.0
-    """
-    canary_match = re.fullmatch(r"(\d+\.\d+\.\d+)-canary\.\d+", version)
-    if not canary_match:
-        raise ValueError(f"Not a canary version: {version}")
-
-    return canary_match.group(1)
 
 
 # Cargo.toml 全体を [package] セクションと前後に分離する純粋関数。
@@ -208,44 +189,6 @@ def update_versions(current_version: str, new_version: str, dry_run: bool) -> No
             print(f"{manifest_path} updated to {new_version}")
 
 
-# CHANGES.md の develop セクションをリリース版に置き換える純粋関数。
-def update_changes_content(content: str, new_version: str, release_date: str) -> str:
-    """`## develop` セクションを `## バージョン` とリリース日に置き換える。
-
-    >>> update_changes_content("## develop\\n", "2026.1.0", "2026-09-18")
-    '## 2026.1.0\\n\\n**リリース日**: 2026-09-18\\n'
-    >>> update_changes_content("## 2026.1.0\\n", "2026.1.0", "2026-09-18")
-    Traceback (most recent call last):
-        ...
-    ValueError: ## develop section not found in CHANGES.md
-    """
-    updated, count = re.subn(
-        r"## develop",
-        f"## {new_version}\n\n**リリース日**: {release_date}",
-        content,
-        count=1,
-    )
-    if count == 0:
-        raise ValueError("## develop section not found in CHANGES.md")
-
-    return updated
-
-
-# CHANGES.md の develop セクションをリリース版に更新する
-def update_changes(new_version: str, dry_run: bool) -> None:
-    content: str = read_file(CHANGES_PATH)
-    updated: str = update_changes_content(
-        content, new_version, date.today().isoformat()
-    )
-
-    if dry_run:
-        print(f"Dry-run: Would update {CHANGES_PATH} to:")
-        print(updated)
-    else:
-        write_file(CHANGES_PATH, updated)
-        print(f"{CHANGES_PATH} updated for release {new_version}")
-
-
 # カレントブランチと作業ツリーがリリース可能な状態かどうかを確認する
 def verify_release_state() -> None:
     branch = subprocess.run(
@@ -304,14 +247,8 @@ def verify_lockfiles(current_version: str, new_version: str) -> None:
 
 
 # バージョン更新をコミットする
-def git_commit_version(
-    new_version: str, release: bool, dry_run: bool, paths: list[str]
-) -> None:
-    message: str = (
-        f"バージョンを {new_version} に更新する"
-        if release
-        else f"canary バージョンを {new_version} に更新する"
-    )
+def git_commit_version(new_version: str, dry_run: bool, paths: list[str]) -> None:
+    message: str = f"canary バージョンを {new_version} に更新する"
     if dry_run:
         print(f"Dry-run: Would run 'git add {' '.join(paths)}'")
         print(f"Dry-run: Would commit '{message}'")
@@ -337,29 +274,17 @@ def git_tag_and_push(new_version: str, dry_run: bool) -> None:
 # メイン処理
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Update the version of the crate and release it."
+        description="Update the canary version of the crate."
     )
     parser.add_argument(
         "--dry-run",
         action="store_true",
         help="Run in dry-run mode without making actual changes",
     )
-    parser.add_argument(
-        "--release",
-        action="store_true",
-        help=(
-            "Convert the current canary version to a release version "
-            "(e.g. 2026.1.0-canary.2 -> 2026.1.0) and update CHANGES.md"
-        ),
-    )
     args = parser.parse_args()
 
     current_version: str = read_current_version()
-    new_version: str = (
-        release_version(current_version)
-        if args.release
-        else next_canary_version(current_version)
-    )
+    new_version: str = next_canary_version(current_version)
 
     print(f"Current version: {current_version}")
     print(f"New version: {new_version}")
@@ -379,18 +304,12 @@ def main() -> None:
         # タグを打つ前にブランチと作業ツリーを確認する
         verify_release_state()
 
-    if args.release:
-        update_changes(new_version, args.dry_run)
-
     update_versions(current_version, new_version, args.dry_run)
 
     run_cargo_update(current_version, new_version, args.dry_run)
 
     paths: list[str] = [*COMMIT_PATHS]
-    if args.release:
-        paths.append(CHANGES_PATH)
-
-    git_commit_version(new_version, args.release, args.dry_run, paths)
+    git_commit_version(new_version, args.dry_run, paths)
     git_tag_and_push(new_version, args.dry_run)
 
 
