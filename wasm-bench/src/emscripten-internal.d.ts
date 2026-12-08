@@ -2,9 +2,8 @@
 declare module "@bokuweb-internal/module" {
   export const Module: {
     readonly HEAPU8?: Uint8Array;
-    readonly init?: (path: string) => void;
   };
-  export function waitInitialized(): Promise<void>;
+  export function initialize(loadBinary: () => Promise<ArrayBuffer | Uint8Array>): Promise<void>;
 }
 
 declare module "@bokuweb-internal/compress" {

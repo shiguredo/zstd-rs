@@ -66,7 +66,7 @@ interface TimedDecompression {
 }
 
 /// Emscripten 版 zstd のパッケージ情報。
-const EMSCRIPTEN_PACKAGE = "@bokuweb/zstd-wasm 0.0.27";
+const EMSCRIPTEN_PACKAGE = "@bokuweb/zstd-wasm 0.0.28";
 
 /// zstd-rs と ruzstd を含む wasm の場所。
 const ZSTD_RS_WASM_URL = new URL("../pkg/zstd_rs_wasm_bg.wasm", import.meta.url).href;

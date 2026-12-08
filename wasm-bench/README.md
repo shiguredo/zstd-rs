@@ -20,7 +20,7 @@ Chromium 上で WebAssembly 版の Zstandard 実装を比較する。圧縮速�
 | 実装                                                        | 圧縮設定       | ブラウザーで使うビルド                                                |
 | ----------------------------------------------------------- | -------------- | --------------------------------------------------------------------- |
 | `shiguredo/zstd-rs`                                         | 圧縮レベルなし | wasm-bindgen で呼び出す。速度計測用のモジュールには ruzstd も同梱する |
-| [`bokuweb/zstd-wasm`](https://github.com/bokuweb/zstd-wasm) | レベル 1       | Emscripten でビルドされた `@bokuweb/zstd-wasm` 0.0.27 の配布版        |
+| [`bokuweb/zstd-wasm`](https://github.com/bokuweb/zstd-wasm) | レベル 1       | Emscripten でビルドされた `@bokuweb/zstd-wasm` 0.0.28 の配布版        |
 | [`ruzstd`](https://crates.io/crates/ruzstd) 0.9.1           | `Fastest`      | zstd-rs と同じモジュールから呼び出す純 Rust 実装                      |
 
 速度と圧縮率は、辞書を使わずに計測する。bokuweb の配布版は `emcc -Oz -flto` によるサイズ優先のビルドである。
