@@ -136,16 +136,16 @@ assert_eq!(decoded, input);
 
 GitHub Actions のベンチマークでは、`ubuntu-26.04` イメージ (x86_64、4 vCPU) 上の Chromium 159.0.8154.6 で、[Silesia コーパス](https://sun.aei.polsl.pl/~sdeor/index.php?page=silesia) の 6 ファイルを使って計測しました。
 
-比較対象の [bokuweb/zstd-wasm](https://github.com/bokuweb/zstd-wasm) は、Zstandard の公式 C 実装を Emscripten で WebAssembly 化した npm パッケージです。計測にはバージョン 0.0.27 を使い、圧縮レベルは 1 に設定しました。復号速度は、両実装で同じ圧縮フレームを復号して計測しました。
+比較対象の [bokuweb/zstd-wasm](https://github.com/bokuweb/zstd-wasm) は、Zstandard の公式 C 実装を Emscripten で WebAssembly 化した npm パッケージです。計測にはバージョン 0.0.28 を使い、圧縮レベルは 1 に設定しました。復号速度は、両実装で同じ圧縮フレームを復号して計測しました。
 
 > [!NOTE]
 > 性能値は GitHub ホストのランナーで計測したもので、ランナーの CPU やイメージの更新によって変動します。参考程度に考えてください。
 
 | 項目                     | `shiguredo/zstd-rs` | `bokuweb/zstd-wasm` |
 | ------------------------ | ------------------: | ------------------: |
-| 圧縮速度 (MiB/s)         |               201.7 |               212.9 |
+| 圧縮速度 (MiB/s)         |               328.6 |               357.2 |
 | 圧縮率 (出力 / 入力)     |               0.336 |               0.365 |
-| 復号速度 (MiB/s)         |               447.7 |               522.6 |
+| 復号速度 (MiB/s)         |               749.8 |               813.9 |
 | 集約復号後のメモリ (MiB) |              63.375 |             107.563 |
 
 計測方法とビルド条件は [ベンチマークガイド](https://github.com/shiguredo/zstd-rs/blob/develop/wasm-bench/README.md)、線形メモリを含む結果の詳細は [計測記録](https://github.com/shiguredo/zstd-rs/blob/develop/wasm-bench/MEASUREMENTS.md) を参照してください。

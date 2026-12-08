@@ -4,9 +4,10 @@
 
 ## GitHub Actions の計測
 
-2026-12-05 の [WebAssembly Benchmark の実行](https://github.com/shiguredo/zstd-rs/actions/runs/47405551108) (コミット `d7a64e0`) の結果である。ファイル別の結果は実行結果の **Summary** を参照する。
+2026-12-08 の [WebAssembly Benchmark の実行](https://github.com/shiguredo/zstd-rs/actions/runs/48007298100) (コミット `700ca9a`) の結果である。ファイル別の結果は実行結果の **Summary** を参照する。
 
 - ランナー: GitHub Actions の `ubuntu-26.04` イメージ (x86_64、4 vCPU、イメージバージョン `20261129.15.1`)
+- CPU: AMD EPYC 9V45 96-Core Processor
 - Chromium: 159.0.8154.6
 - ツール: Rust 1.95.0、wasm-bindgen 0.2.130、Binaryen 133、Node.js 26.14.0
 
@@ -16,9 +17,9 @@ Silesia コーパス 6 ファイル (46,855,742 バイト) を使用した。復
 
 | 実装                           | 圧縮 (MiB/s) | 圧縮率 (出力 / 入力) | 復号 (MiB/s) |
 | ------------------------------ | -----------: | -------------------: | -----------: |
-| `shiguredo/zstd-rs`            |        201.7 |                0.336 |        447.7 |
-| `bokuweb/zstd-wasm` (レベル 1) |        212.9 |                0.365 |        522.6 |
-| `ruzstd` (`Fastest`)           |         55.2 |                0.442 |        208.1 |
+| `shiguredo/zstd-rs`            |        328.6 |                0.336 |        749.8 |
+| `bokuweb/zstd-wasm` (レベル 1) |        357.2 |                0.365 |        813.9 |
+| `ruzstd` (`Fastest`)           |         93.2 |                0.442 |        316.7 |
 
 ### 線形メモリ
 
@@ -37,10 +38,10 @@ Silesia コーパス 6 ファイル (46,855,742 バイト) を使用した。復
 
 JavaScript や転送時の圧縮を含まない `.wasm` ファイル自体のサイズを記録する。公開する API やビルド条件が異なるため、実装間のサイズ比較には使わない。
 
-- `shiguredo/zstd-rs`: 109,620 バイト。辞書あり / なしの圧縮と復号を公開する単体ビルド (`wasm-opt -O3`)
-- `bokuweb/zstd-wasm`: 251,806 バイト。`@bokuweb/zstd-wasm` 0.0.27 同梱の配布版。圧縮レベルやコンテキストを扱う API も含む
+- `shiguredo/zstd-rs`: 108,304 バイト。辞書あり / なしの圧縮と復号を公開する単体ビルド (`wasm-opt -O3`)
+- `bokuweb/zstd-wasm`: 250,531 バイト。`@bokuweb/zstd-wasm` 0.0.28 同梱の配布版。圧縮レベルやコンテキストを扱う API も含む
 
-速度計測用の zstd-rs は ruzstd を同梱しており、224.7 KiB だった。
+速度計測用の zstd-rs は ruzstd を同梱しており、223.7 KiB だった。
 
 ## 参考情報: ローカルでの計測
 
