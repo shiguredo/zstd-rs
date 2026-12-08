@@ -29,7 +29,7 @@ zstd-rs は Rust ライブラリとしてのみ提供します。zstd-rs の Web
   - 圧縮速度、圧縮率、メモリ使用量のバランスを優先する
   - 圧縮レベルの設定はない
 - WebAssembly でのコードサイズが小さい
-  - 圧縮・復号・辞書を含むモジュールで約 92 KB
+  - 圧縮・復号・辞書を含むモジュールで約 107 KiB（109,620 バイト）
 - 圧縮が効かないときもサイズの増加を抑える
   - 小さくならない部分は、圧縮せずに格納する
 - 展開後のサイズを制限できる
@@ -125,6 +125,12 @@ let decoded = decoder::decode(&output[start..]).expect("復号できる");
 assert_eq!(&output[..start], b"header");
 assert_eq!(decoded, input);
 ```
+
+### 低レベル API
+
+`bit_reader` / `fse` / `huffman` / `xxhash` は、本ライブラリの内部で使う
+低レベル API として公開しています。高レベル API と同様に、クレートの
+バージョン方針に従います。
 
 ## 性能
 

@@ -1763,12 +1763,10 @@ fn build_huffman_depths_limited(counts: &[u32; 256], max_table_log: u8) -> Optio
     Some((depths, max_depth))
 }
 
-/// Huffman 符号化の結果 (重み列・最大コード長・canonical 符号)。
-pub struct HuffmanEncoding {
+/// Huffman 符号化の結果 (重み列・canonical 符号)。
+pub(crate) struct HuffmanEncoding {
     /// シンボルごとの重み (0 は不在)。長さ = 最後の present シンボル + 1
     pub weights: Vec<u8>,
-    /// コード長の最大値
-    pub max_bits: u8,
     /// シンボルごとの (コード値, ビット数)
     pub codes: Vec<(u32, u8)>,
 }
@@ -1777,7 +1775,10 @@ pub struct HuffmanEncoding {
 ///
 /// 最大深度が `max_table_log` を超えるときは Kraft 和に基づく
 /// 長さ制限再均衡で `max_table_log` 以下に収める。
-pub fn build_huffman_table(counts: &[u32; 256], max_table_log: u8) -> Option<HuffmanEncoding> {
+pub(crate) fn build_huffman_table(
+    counts: &[u32; 256],
+    max_table_log: u8,
+) -> Option<HuffmanEncoding> {
     let present = counts.iter().filter(|&&c| c > 0).count();
     if present < 2 {
         // シンボルが 2 つ未満では Huffman 符号を作れない
@@ -1831,11 +1832,7 @@ pub fn build_huffman_table(counts: &[u32; 256], max_table_log: u8) -> Option<Huf
         }
     }
 
-    Some(HuffmanEncoding {
-        weights,
-        max_bits,
-        codes,
-    })
+    Some(HuffmanEncoding { weights, codes })
 }
 
 /// 生リテラルのセクションサイズ (ヘッダ込み) を計算する。
@@ -2124,7 +2121,7 @@ fn literals_header_size(regenerated: usize) -> usize {
 /// accuracy log は 6 以下、重みのアルファベットは 0..=11、
 /// 正規化では「1 未満」確率を使わない。
 /// 圧縮できない状況 (シンボルが 1 種類だけ等) では `None` を返す。
-pub fn build_fse_weight_description(weights: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn build_fse_weight_description(weights: &[u8]) -> Option<Vec<u8>> {
     // 重みの個数は 256 以下、各重みは 0..=11 である (最後の 1 個は推定する)
     if weights.is_empty()
         || weights.len() > 256
@@ -3241,4 +3238,33 @@ fn resolve_repeat(offset: u64, literals_length_zero: bool, repeat_offsets: &mut 
     repeat_offsets[1] = repeat_offsets[0];
     repeat_offsets[0] = offset;
     offset + 3
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_invalid_huffman_parameters() {
+        // 表せない深さの上限では None を返す (無限ループしない)
+        let mut counts = [0u32; 256];
+        counts[..3].fill(1);
+        assert!(
+            build_huffman_table(&counts, 1).is_none(),
+            "シンボル数を表せない深さでは None になるはず"
+        );
+        assert!(
+            build_huffman_table(&counts, 12).is_none(),
+            "上限外の深さでは None になるはず"
+        );
+        // 空の重み列と範囲外の重みでは None を返す
+        assert!(
+            build_fse_weight_description(&[]).is_none(),
+            "空の重み列では None になるはず"
+        );
+        assert!(
+            build_fse_weight_description(&[1, 1, 12]).is_none(),
+            "範囲外の重みでは None になるはず"
+        );
+    }
 }

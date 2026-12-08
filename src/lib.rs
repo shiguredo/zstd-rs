@@ -25,6 +25,12 @@
 //! let decoded = decoder::decode(compressed).expect("復号できる");
 //! assert_eq!(decoded, b"hello");
 //! ```
+//!
+//! ## 低レベル API
+//!
+//! `bit_reader` / `fse` / `huffman` / `xxhash` は、本ライブラリの内部で使う
+//! 低レベル API として公開している。高レベル API と同様に、クレートの
+//! バージョン方針に従う。
 
 #![no_std]
 #![forbid(unsafe_code)]

@@ -174,3 +174,37 @@ fn truncated_formatted_dictionary_never_panics() {
         }
     }
 }
+
+#[test]
+fn rejects_frame_that_references_truncated_dictionary() {
+    // 辞書の内容を参照するフレームを、内容を切り詰めた辞書で復号すると
+    // 辞書外を指すオフセットとして BadOffset になる。
+    let dictionary = helpers::incompressible(8192, 12345);
+    let data = &dictionary[..1024];
+    let mut compressor =
+        zstd::bulk::Compressor::with_dictionary(1, &dictionary).expect("圧縮器を用意できるはず");
+    let compressed = compressor.compress(data).expect("libzstd で圧縮できるはず");
+
+    let truncated = &dictionary[..16];
+    assert_eq!(
+        decoder::decode_using_dictionary(&compressed, truncated),
+        Err(Error::BadOffset),
+        "切り詰めた辞書の外を指すフレームは BadOffset になるはず"
+    );
+}
+
+#[test]
+fn rejects_dictionary_with_different_id() {
+    // フレームの Dictionary_ID と辞書の ID が異なる場合は拒否する。
+    let mut dictionary = fixture("dictionary_formatted.bin");
+    let frame = fixture("dictionary_frame.zst");
+    let id = Dictionary::parse(&dictionary)
+        .expect("整形済み辞書を読めるはず")
+        .id();
+    dictionary[4..8].copy_from_slice(&id.wrapping_add(1).to_le_bytes());
+    assert_eq!(
+        decoder::decode_using_dictionary(&frame, &dictionary),
+        Err(Error::DictionaryMismatch),
+        "Dictionary_ID が異なる辞書は拒否するはず"
+    );
+}
